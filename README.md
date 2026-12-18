@@ -19,6 +19,16 @@ Copy `.env.example` to `.env` to override local settings. PORT defaults to 5000.
 
 Browser requests go through the Next.js /api rewrite. Requests with an Origin header must match SITE_ORIGIN. Server requests can omit it. This check does not establish identity. Future provider callbacks and authentication routes will need their own body and origin rules before generic middleware.
 
+## Local database
+
+Use the ignored .env in this folder. Set MONGODB_DB_NAME to nexora_dev or nexora_test and NODE_ENV to development or test. Put the private Atlas Node.js Drivers URI in MONGODB_URI. Use a dedicated database user, percent-encode credentials, keep TLS enabled and allow only the required network addresses. Never post this file or use a production database for the checks.
+
+1. Run `npm run db:setup` on the isolated database. This installs the six validators and missing indexes and inserts missing categories by slug. Inspect schema or index conflicts before retrying. The script never drops existing definitions.
+2. Run `npm run db:verify` before Phase 04. It expects exactly the six initial marketplace collections at this stage, repeats the seed, writes temporary fixtures, checks transactions and reports query plans. Cleanup targets generated IDs only. An interrupted process can leave fixtures behind.
+3. Start the API. GET /api/health/ready pings MongoDB. GET /api/categories lists active categories with approved product counts. GET /api/health stays independent. Neither startup nor ordinary requests perform setup.
+
+The native driver reuses one pool per warm process. Future Better Auth setup should reuse getDatabase() and map user to users. Run `npm test` for offline checks only.
+
 ## Local checks
 
 Run the following commands in order.

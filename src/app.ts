@@ -1,4 +1,5 @@
 import express from "express";
+import { categoryRoutes } from "./modules/categories/categories.routes.js";
 import { checkOrigin } from "./middleware/checkOrigin.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { requestId } from "./middleware/requestId.js";
@@ -13,6 +14,7 @@ app.use(checkOrigin);
 app.use(express.json({ limit: "100kb" }));
 
 app.use("/api/health", healthRoutes);
+app.use("/api/categories", categoryRoutes);
 
 app.use((_request, _response, next) => {
   next(new ApiError(404, "NOT_FOUND", "Route not found."));
