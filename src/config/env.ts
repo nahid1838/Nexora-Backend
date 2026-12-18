@@ -42,3 +42,18 @@ export function readDatabaseEnv(source: NodeJS.ProcessEnv) {
 }
 
 export const env = readEnv(process.env);
+
+export function readAuthEnv(source: NodeJS.ProcessEnv) {
+  const url = source.BETTER_AUTH_URL;
+  const secret = source.BETTER_AUTH_SECRET?.trim();
+  const { siteOrigin, nodeEnv } = readEnv(source);
+  if (url !== siteOrigin || (nodeEnv === "production" && !url.startsWith("https://"))) {
+    throw new Error("BETTER_AUTH_URL must match SITE_ORIGIN and use HTTPS in production.");
+  }
+  if (!secret || secret.length < 32) throw new Error("A strong BETTER_AUTH_SECRET is required.");
+  const clientId = source.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = source.GOOGLE_CLIENT_SECRET?.trim();
+  if (Boolean(clientId) !== Boolean(clientSecret)) throw new Error("Set both Google credentials.");
+  const google = clientId && clientSecret ? { clientId, clientSecret } : undefined;
+  return { url, secret, google };
+}

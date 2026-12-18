@@ -24,10 +24,19 @@ Browser requests go through the Next.js /api rewrite. Requests with an Origin he
 Use the ignored .env in this folder. Set MONGODB_DB_NAME to nexora_dev or nexora_test and NODE_ENV to development or test. Put the private Atlas Node.js Drivers URI in MONGODB_URI. Use a dedicated database user, percent-encode credentials, keep TLS enabled and allow only the required network addresses. Never post this file or use a production database for the checks.
 
 1. Run `npm run db:setup` on the isolated database. This installs the six validators and missing indexes and inserts missing categories by slug. Inspect schema or index conflicts before retrying. The script never drops existing definitions.
-2. Run `npm run db:verify` before Phase 04. It expects exactly the six initial marketplace collections at this stage, repeats the seed, writes temporary fixtures, checks transactions and reports query plans. Cleanup targets generated IDs only. An interrupted process can leave fixtures behind.
+2. Run `npm run db:verify`. It expects the six marketplace collections and permits the four approved auth collections. It repeats the seed, writes temporary fixtures, checks transactions and reports query plans. Cleanup targets generated IDs only. An interrupted process can leave fixtures behind.
 3. Start the API. GET /api/health/ready pings MongoDB. GET /api/categories lists active categories with approved product counts. GET /api/health stays independent. Neither startup nor ordinary requests perform setup.
 
-The native driver reuses one pool per warm process. Future Better Auth setup should reuse getDatabase() and map user to users. Run `npm test` for offline checks only.
+The native driver reuses one pool per warm process. Better Auth uses getDatabase() and maps user to users. Run `npm test` for offline checks only.
+
+## Authentication
+
+1. Set BETTER_AUTH_URL equal to SITE_ORIGIN (http://localhost:3000 locally). Generate a unique random BETTER_AUTH_SECRET with at least 32 bytes of entropy for each environment. Keep the same value across restarts and instances. Keep it private and plan key rotation before changing it. Production requires HTTPS.
+2. After db:setup, run `npm run auth:setup` to ensure the unique providerId + accountId index. The adapter handles its single-field indexes on initialization. Run `npm run auth:verify` against an isolated development database. This uses a temporary email identity, signs tokens, checks revocation, exercises blocking and removes its test data. The encrypted signing key remains.
+3. Start Express and the client. Register through /register, refresh the homepage and sign out. Sign in at /login. Auth POST requests require JSON and the exact site Origin. The client uses the same-origin /api rewrite.
+4. In browser network tools check GET /api/auth/get-session, GET /api/auth/token and GET /api/me after login. A valid session restores the member. The bearer is short-lived and checked against the live session. Logout invalidates previously issued bearers. Do not copy cookies, tokens or signing material into reports.
+
+Google is optional. Configure a Google OAuth web client for http://localhost:3000 with redirect URI http://localhost:3000/api/auth/callback/google. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET together in the server environment and restart. Use the deployed HTTPS origin and matching callback for production. Automatic account linking is disabled. Validate the provider flow separately before relying on it.
 
 ## Local checks
 

@@ -156,7 +156,8 @@ await runCommand(async connection => {
   const { client, db, collections: c } = fresh;
   const inventory = await db.listCollections({}, { nameOnly: true }).toArray();
   console.log("Inventory", inventory.map(item => item.name).sort());
-  assert.deepEqual(inventory.map(item => item.name).sort(), [...names].sort());
+  const authModels = ["account", "session", "verification", "jwks"];
+  assert.deepEqual(inventory.map(item => item.name).filter(name => !authModels.includes(name)).sort(), [...names].sort());
   await prepareCollections(db, true);
   for (const name of names) console.log(name, (await c[name].listIndexes().toArray()).map(i => i.name));
   const filter = { slug: { $in: catalog.map(([, slug]) => slug) } };
