@@ -1,10 +1,15 @@
 {
   "name": "nexora-server",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Express API for the Nexora digital marketplace",
+  "private": true,
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "tsx watch --env-file-if-exists=.env src/server.ts",
+    "build": "tsc",
+    "start": "node --env-file-if-exists=.env dist/server.js",
+    "lint": "eslint src tests",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test tests/health.test.mjs"
   },
   "keywords": [],
   "author": "",
@@ -16,7 +21,9 @@
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
+    "eslint": "^10.17.0",
     "tsx": "^4.23.16",
-    "typescript": "^7.1.2"
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.76.0"
   }
 }
