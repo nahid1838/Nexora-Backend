@@ -15,7 +15,9 @@ Use `npm` on macOS or Linux. Run `ci` on a fresh checkout or after lockfile chan
 
 Open [localhost:5000/api/health](http://localhost:5000/api/health). A working process responds with HTTP 200 and `{"status":"ok"}`. This checks the web server only.
 
-To change the port, copy `.env.example` to `.env` and edit PORT. Restart after editing. The default is 5000. A system environment variable takes precedence. Never commit real environment files.
+Copy `.env.example` to `.env` to override local settings. PORT defaults to 5000. SITE_ORIGIN defaults to http://localhost:3000 locally and is required when NODE_ENV is production. Use the exact website origin without a path or trailing slash. Restart after editing. A system environment variable takes precedence. Never commit real environment files.
+
+Browser requests go through the Next.js /api rewrite. Requests with an Origin header must match SITE_ORIGIN. Server requests can omit it. This check does not establish identity. Future provider callbacks and authentication routes will need their own body and origin rules before generic middleware.
 
 ## Local checks
 
@@ -33,6 +35,11 @@ Run the following commands in order.
 ## How it fits together
 
 - `src/app.ts` defines the Express app and its routes. Importing it does not start the production listener.
-- `src/server.ts` validates the port and starts listening. Its `.js` import matches the JavaScript files TypeScript emits in `dist`.
+- `src/config/env.ts` validates configuration at startup. `src/server.ts` starts listening. Its `.js` imports match the JavaScript files TypeScript emits in `dist`.
+- `src/middleware` assigns a request ID, checks origins and handles errors. The error response includes code, safe message, optional fields and requestId under error. Unexpected failures log only the ID, status and code. Avoid passing untrusted messages into ApiError.
+- `src/modules/health` demonstrates a router and controller. Health preserves its original response. Future business modules should validate inputs, let controllers translate HTTP, place rules in services and scope database reads and writes in repositories. Create those files when the behavior exists.
+- Ordinary reads will return {data}. Lists use readPagination and paginated from `src/shared/pagination.ts` to return {data, meta}. The default page is 1 and page size is 12, with a maximum of 50.
 - `tests/health.test.mjs` loads the app with tsx and uses the built-in Node test runner to check the HTTP response.
 - Development uses tsx watch. Production runs compiled JavaScript with Node. The project uses ESLint, typescript-eslint, TypeScript and the Express and Node type packages for development.
+
+Use strict types, narrow unknown input and avoid explicit any. Name functions in camelCase, classes in PascalCase and module files by responsibility, such as health.routes.ts. Keep HTTP tests under tests/*.test.mjs. Check valid requests, invalid data and safe errors. Tests must close their own listeners.

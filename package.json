@@ -9,7 +9,7 @@
     "start": "node --env-file-if-exists=.env dist/server.js",
     "lint": "eslint src tests",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test tests/health.test.mjs"
+    "test": "node --import tsx --test tests/*.test.mjs"
   },
   "keywords": [],
   "author": "",

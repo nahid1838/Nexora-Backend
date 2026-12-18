@@ -1,7 +1,20 @@
 import express from "express";
+import { checkOrigin } from "./middleware/checkOrigin.js";
+import { errorHandler } from "./middleware/errorHandler.js";
+import { requestId } from "./middleware/requestId.js";
+import { healthRoutes } from "./modules/health/health.routes.js";
+import { ApiError } from "./shared/errors/ApiError.js";
 
 export const app = express();
 
-app.get("/api/health", (_request, response) => {
-  response.json({ status: "ok" });
+app.disable("x-powered-by");
+app.use(requestId);
+app.use(checkOrigin);
+app.use(express.json({ limit: "100kb" }));
+
+app.use("/api/health", healthRoutes);
+
+app.use((_request, _response, next) => {
+  next(new ApiError(404, "NOT_FOUND", "Route not found."));
 });
+app.use(errorHandler);
