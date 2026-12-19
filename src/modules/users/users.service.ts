@@ -15,7 +15,7 @@ const activeAdmin = { role: "Admin", status: "Active" } as const;
 const denied = () => new ApiError(403, "FORBIDDEN", "Account access changed. Sign in again.");
 
 // Check the session again inside the transaction, after request middleware.
-async function checkSession(db: Database["db"], actor: Identity, session: ClientSession) {
+export async function checkSession(db: Database["db"], actor: Identity, session: ClientSession) {
   const found = await db.collection("session").findOne({
     _id: actor.sessionId, userId: actor.userId, expiresAt: { $gt: new Date() },
   }, { session, projection: { _id: 1 } });
