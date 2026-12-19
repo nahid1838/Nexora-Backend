@@ -38,6 +38,32 @@ The native driver reuses one pool per warm process. Better Auth uses getDatabase
 
 Google is optional. Configure a Google OAuth web client for http://localhost:3000 with redirect URI http://localhost:3000/api/auth/callback/google. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET together in the server environment and restart. Use the deployed HTTPS origin and matching callback for production. Automatic account linking is disabled. Validate the provider flow separately before relying on it.
 
+## Phase 05 access checks
+
+Run `npm test` for local guards, request validation and rate limiting. Use `npm run auth:verify` for token, cookie, login and revocation checks. Run `npm run security:verify` only in an isolated development or test database with the marketplace and auth indexes and no existing Admins. This suite creates temporary credential accounts and an approval fixture, verifies profile ownership, Seller eligibility and session invalidation, then races a demotion against a block. It cleans up its own records. Avoid concurrent operator work. If interrupted, check for abandoned test accounts before continuing.
+
+Every protected endpoint requires an Authorization Bearer token obtained from /api/auth/token using the session cookie. Express verifies the Ed25519 signature against the configured Better Auth keys, issuer, audience, expiry and both IDs. It checks the unexpired session in MongoDB and reads the current user. When a valid browser session is also present its identity and session must agree with the token. Roles come from the database. Never paste a bearer token, cookie or secret into an issue or log.
+
+| Endpoint | Checks |
+| --- | --- |
+| GET /api/me | Returns the current member summary |
+| PATCH /api/me | Only name, HTTPS image, phone and bio. Send null to clear phone or bio. Identity comes from the session |
+| PATCH /api/admin/users/:id/role | Admin only. Submit exactly one role field with Buyer, Seller or Admin. Seller requires an approved application and store |
+| PATCH /api/admin/users/:id/status | Admin only. Submit exactly one status field with Active or Blocked |
+
+Use verifyToken before verifyBuyer, verifySeller or verifyAdmin. Filter future resource queries by the server identity in response.locals.identity.userId. Every access change checks the operator again in a transaction, updates audit dates and actor IDs, and deletes the target's sessions. In a competing last-Admin removal, one transaction retries against the new state. A user whose sessions were revoked must log in again.
+
+Expect 401 for stale credentials, 403 for a forbidden role, 404 for an absent target, 409 for conflicts, 422 for invalid fields and 429 for request limits. The API accepts up to 240 requests per minute per connecting address per process. Sign-in and signup share a tighter limit of 20. Member and Admin routes share a limit of 90. Keep frontend requests on the same origin. The JSON body cap is 100 KB. Logs omit request bodies, authorization values and raw provider errors.
+
+### Provisioning the first Admin
+
+This is a one-time trusted database operator procedure. No HTTP bootstrap or first-signup privilege exists.
+
+1. Register the designated person normally. Verify account ownership independently. Email registration alone does not verify identity. Record the exact users._id and confirm that account.userId references that same BSON ObjectId.
+2. Use an exclusive maintenance window with a single authorized operator and pause API writes. In a MongoDB transaction confirm there are no existing Admins, including blocked ones. Stop if any exist. Existing Admin recovery requires separate operator review.
+3. Match only the confirmed ObjectId, Buyer role and Active status. Set role to Admin and roleChangedAt and updatedAt to the current UTC date. Increment accessRevision. Abort unless exactly one user matched. Delete all sessions for that user in the same transaction. Record the operator and approval outside the database. Never invent a roleChangedBy user for the bootstrap.
+4. Commit, confirm one active Admin, restore traffic and require a fresh login. Check /api/me and /dashboard/admin. Use the authenticated Admin endpoints for later changes.
+
 ## Local checks
 
 Run the following commands in order.

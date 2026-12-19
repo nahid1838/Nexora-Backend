@@ -33,7 +33,8 @@ authRoutes.use(async (request, response) => {
       init.body = JSON.stringify(credentials(request.body, path === "/sign-up/email"));
     } else if (path === "/sign-in/social") {
       if (!google || request.body.provider !== "google") throw new ApiError(400, "PROVIDER", "Google unavailable.");
-      init.body = JSON.stringify({ provider: "google", callbackURL: url + "/", errorCallbackURL: url + "/login?error=google" });
+      const destination = request.body.returnTo === "/checkout" ? "/checkout" : "/dashboard";
+      init.body = JSON.stringify({ provider: "google", callbackURL: url + destination, errorCallbackURL: url + "/login?error=google" });
     } else {
       init.body = "{}";
     }
@@ -50,7 +51,10 @@ authRoutes.use(async (request, response) => {
   const result = await auth.handler(new Request(target, init));
   for (const cookie of result.headers.getSetCookie()) response.append("Set-Cookie", cookie);
   if (path === "/callback/google" && result.status === 302) {
-    return response.redirect(result.headers.get("location") === url + "/" ? "/" : "/login?error=google");
+    const location = result.headers.get("location");
+    if (location === url + "/dashboard") return response.redirect("/dashboard");
+    if (location === url + "/checkout") return response.redirect("/checkout");
+    return response.redirect("/login?error=google");
   }
   const body = await result.json().catch(() => null);
   if (!result.ok) {

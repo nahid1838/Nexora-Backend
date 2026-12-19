@@ -9,6 +9,7 @@ import { ApiError } from "../shared/errors/ApiError.js";
 const unauthorized = () => new ApiError(401, "UNAUTHORIZED", "Sign in again.");
 
 export const verifyToken: RequestHandler = async (request, response, next) => {
+  response.set("Cache-Control", "private, no-store");
   const token = request.get("authorization")?.match(/^Bearer (\S+)$/i)?.[1];
   if (!token) throw unauthorized();
   const auth = await getAuth();
@@ -41,5 +42,6 @@ export const verifyToken: RequestHandler = async (request, response, next) => {
     throw new ApiError(403, "FORBIDDEN", "Account unavailable.");
   }
   response.locals.member = { id: sub, name: user.name, role: user.role };
+  response.locals.identity = { userId, sessionId: session._id };
   next();
 };

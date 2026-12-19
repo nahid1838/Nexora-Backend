@@ -1,0 +1,94 @@
+import type { ClientSession, ObjectId } from "mongodb";
+import { getDatabase } from "../../database/client.js";
+import { inTransaction } from "../../database/transactions.js";
+import { objectId } from "../../database/values.js";
+import { ApiError } from "../../shared/errors/ApiError.js";
+import type { AccessEdit, ProfileEdit } from "./users.schema.js";
+
+type Database = Awaited<ReturnType<typeof getDatabase>>;
+export interface Identity {
+  userId: ObjectId;
+  sessionId: ObjectId;
+}
+
+const activeAdmin = { role: "Admin", status: "Active" } as const;
+const denied = () => new ApiError(403, "FORBIDDEN", "Account access changed. Sign in again.");
+
+// Check the session again inside the transaction, after request middleware.
+async function checkSession(db: Database["db"], actor: Identity, session: ClientSession) {
+  const found = await db.collection("session").findOne({
+    _id: actor.sessionId, userId: actor.userId, expiresAt: { $gt: new Date() },
+  }, { session, projection: { _id: 1 } });
+  if (!found) throw new ApiError(401, "UNAUTHORIZED", "Sign in again.");
+}
+
+export async function updateProfile(actor: Identity, edit: ProfileEdit) {
+  const { db, client, collections } = await getDatabase();
+  return inTransaction(client, async session => {
+    await checkSession(db, actor, session);
+    const changes: Record<string, string | Date> = { updatedAt: new Date() };
+    const remove: Record<string, ""> = {};
+    for (const field of ["name", "image", "phone", "bio"] as const) {
+      const value = edit[field];
+      if (value === null) remove[field] = "";
+      else if (value !== undefined) changes[field] = value;
+    }
+    // The only possible owner is the verified user. Never upsert or replace an identity.
+    const user = await collections.users.findOneAndUpdate(
+      { _id: actor.userId, status: "Active" },
+      { $set: changes, $unset: remove },
+      { session, returnDocument: "after", projection: { name: 1, image: 1, phone: 1, bio: 1, role: 1 } },
+    );
+    if (!user) throw denied();
+    return { id: user._id.toHexString(), name: user.name, image: user.image, phone: user.phone, bio: user.bio, role: user.role };
+  });
+}
+
+export async function changeAccess(actor: Identity, targetId: unknown, edit: AccessEdit) {
+  if (typeof targetId !== "string" || !/^[a-f0-9]{24}$/i.test(targetId)) {
+    throw new ApiError(400, "INVALID_ID", "Invalid user ID.");
+  }
+  const _id = objectId(targetId);
+  const { client, db, collections } = await getDatabase();
+  const { users, sellerApplications } = collections;
+  return inTransaction(client, async session => {
+    await checkSession(db, actor, session);
+    // Write the actor too. A concurrent demotion must cause a retry before granting access.
+    const actorWrite = await users.updateOne({ _id: actor.userId, ...activeAdmin },
+      { $inc: { accessRevision: 1 } }, { session });
+    if (!actorWrite.matchedCount) throw denied();
+
+    const target = await users.findOne({ _id }, { session });
+    if (!target) throw new ApiError(404, "NOT_FOUND", "User not found.");
+    const role = "role" in edit ? edit.role : target.role;
+    const status = "status" in edit ? edit.status : target.status;
+    if (target.role === role && target.status === status) {
+      throw new ApiError(409, "UNCHANGED", "The account already has this setting.");
+    }
+
+    if (target.role === "Admin" && target.status === "Active") {
+      // Serialize competing removals on the same document to prevent snapshot write skew.
+      const anchor = await users.findOne(activeAdmin, { session, sort: { _id: 1 }, projection: { _id: 1 } });
+      if (!anchor) throw denied();
+      await users.updateOne({ _id: anchor._id }, { $inc: { accessRevision: 1 } }, { session });
+      const other = await users.findOne({ ...activeAdmin, _id: { $ne: _id } }, { session });
+      if (!other) throw new ApiError(409, "LAST_ADMIN", "Keep at least one active Admin.");
+    }
+
+    if (role === "Seller" && (status === "Active" || "role" in edit)) {
+      const approval = await sellerApplications.findOne({ buyerId: _id, status: "Approved" }, { session });
+      if (!approval || !target.store) {
+        throw new ApiError(409, "APPROVAL_REQUIRED", "An approved seller application and store are required.");
+      }
+    }
+    const now = new Date();
+    const audit = "role" in edit
+      ? { roleChangedBy: actor.userId, roleChangedAt: now }
+      : { statusChangedBy: actor.userId, statusChangedAt: now };
+    const result = await users.updateOne({ _id, status: target.status, role: target.role },
+      { $set: { role, status, updatedAt: now, ...audit } }, { session });
+    if (!result.matchedCount) throw new ApiError(409, "STALE_ACCESS", "Reload this account.");
+    await db.collection("session").deleteMany({ userId: _id }, { session });
+    return { id: _id.toHexString(), role, status };
+  });
+}
