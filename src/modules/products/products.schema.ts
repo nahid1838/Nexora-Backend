@@ -7,7 +7,7 @@ const description = z.string().trim().min(1).max(20_000);
 const labels = z.array(text).max(50);
 
 // Validate direct public image links. The upload service must check the image bytes too.
-const image = z.string().trim().max(2048).regex(
+export const publicImageUrl = z.string().trim().max(2048).regex(
   /^https:\/\/i\.ibb\.co\/(?:[a-zA-Z0-9_-]+\/)+[a-zA-Z0-9_.-]+\.(?:jpg|jpeg|png|webp)$/i,
   "Use a direct HTTPS ImgBB link to a JPEG, PNG or WebP image.",
 ).refine(value => value.startsWith("https://"));
@@ -21,8 +21,8 @@ const productFields = z.strictObject({
   categoryId: z.string().regex(/^[a-f0-9]{24}$/i, "Select a valid category."),
   shortDescription: description,
   description,
-  thumbnail: image,
-  previews: z.array(image).min(1).max(20),
+  thumbnail: publicImageUrl,
+  previews: z.array(publicImageUrl).min(1).max(20),
   tags: labels.min(1),
   software: labels.optional(),
   regular: price,
