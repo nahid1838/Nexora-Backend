@@ -1,5 +1,5 @@
 import express from "express";
-import { applicationRoutes } from "./modules/applications/applications.routes.js";
+import { adminApplicationRoutes, applicationRoutes } from "./modules/applications/applications.routes.js";
 import { authRoutes } from "./modules/auth/auth.routes.js";
 import { userRoutes } from "./modules/users/users.routes.js";
 import { requestLimit } from "./middleware/rateLimit.js";
@@ -21,6 +21,7 @@ app.use(["/api/me", "/api/admin", "/api/applications"], requestLimit(90));
 app.use(express.json({ limit: "100kb" }));
 app.use("/api/auth", authRoutes);
 app.use("/api/applications", applicationRoutes);
+app.use("/api/admin/applications", adminApplicationRoutes);
 app.use("/api", userRoutes);
 
 app.use("/api/health", healthRoutes);

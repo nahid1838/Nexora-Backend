@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { ObjectId } from "mongodb";
+import { readPagination } from "../../shared/pagination.js";
 import { ApiError } from "../../shared/errors/ApiError.js";
 
 const applicationSchema = z.strictObject({
@@ -12,6 +14,37 @@ const applicationSchema = z.strictObject({
 });
 
 export type ApplicationInput = z.infer<typeof applicationSchema>;
+
+const feedback = z.string().trim().min(1).max(1500);
+const reviewSchema = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("Approved"), reason: feedback.optional() }),
+  z.strictObject({ status: z.literal("Rejected"), reason: feedback }),
+]);
+
+export type ReviewInput = z.infer<typeof reviewSchema>;
+
+export function parseReview(body: unknown): ReviewInput {
+  const result = reviewSchema.safeParse(body);
+  if (!result.success) {
+    throw new ApiError(422, "INVALID_REVIEW", "Choose Approved or Rejected. Rejection requires feedback of up to 1,500 characters.");
+  }
+  return result.data;
+}
+
+export function applicationId(value: unknown) {
+  if (typeof value !== "string" || !/^[a-f0-9]{24}$/i.test(value)) {
+    throw new ApiError(400, "INVALID_ID", "Invalid application ID.");
+  }
+  return new ObjectId(value);
+}
+
+export function reviewFilters(query: Record<string, unknown>) {
+  const status = z.enum(["Pending", "Approved", "Rejected"]).optional().safeParse(query.status);
+  if (!status.success) {
+    throw new ApiError(400, "INVALID_STATUS", "Unknown application status.");
+  }
+  return { ...readPagination(query), status: status.data };
+}
 
 export function parseApplication(body: unknown): ApplicationInput {
   const result = applicationSchema.safeParse(body);

@@ -70,12 +70,28 @@ await runCommand(async ({ db, collections }) => {
     assert.equal((await users.findOne({ _id: buyer.id })).role, "Buyer");
     console.log("Verified private status, Buyer-only access and simultaneous duplicate prevention.");
 
-    // Simulate later review decisions only on records belonging to this test.
-    const decision = { reviewedBy: admin.id, reviewedAt: new Date(), updatedAt: new Date() };
+    const basePath = "/admin/applications";
+    const approve = { status: "Approved" };
+    const reject = { status: "Rejected", reason: "Clarify your products." };
+    const review = (id, body, expected, actor = admin) =>
+      request(basePath + "/" + id, "PATCH", body, actor, expected);
+    await request(basePath, "GET", undefined, {}, 401);
+    await request(basePath, "GET", undefined, buyer, 403);
+    await request(basePath + "/" + first.id, "GET", undefined, other, 403);
+    await review(first.id, approve, 403, buyer);
+    await review(first.id, { status: "Rejected" }, 422);
+    await review(first.id, { ...approve, buyerId: other.id }, 422);
+    await review("invalid", approve, 400);
+    await review(new ObjectId().toHexString(), approve, 404);
+    const list = await request(basePath + "?status=Pending&pageSize=1", "GET", undefined, admin);
+    assert.equal(list.body.meta.pageSize, 1);
+    assert.equal(list.body.data[0].status, "Pending");
+    assert.equal(list.body.data[0].contact, undefined);
+    const detail = await request(basePath + "/" + first.id, "GET", undefined, admin);
+    assert.equal(detail.body.data.contact, input.contact);
+    assert.equal(detail.body.data.buyerId, buyer.id.toHexString());
+    assert.equal((await review(first.id, reject, 200)).body.data.role, "Buyer");
     const firstId = new ObjectId(first.id);
-    await sellerApplications.updateOne({ _id: firstId, buyerId: buyer.id }, {
-      $set: { ...decision, status: "Rejected", reason: "Clarify your products." },
-    });
     assert.equal((await own(buyer)).reason, "Clarify your products.");
     await submit(buyer, 201);
     const next = await own(buyer);
@@ -83,17 +99,43 @@ await runCommand(async ({ db, collections }) => {
     assert.equal(next.reason, undefined);
     assert.equal(await sellerApplications.countDocuments({ buyerId: buyer.id }), 2);
     assert.equal((await sellerApplications.findOne({ _id: firstId })).status, "Rejected");
-    await sellerApplications.updateOne({ _id: new ObjectId(next.id), buyerId: buyer.id }, {
-      $set: { ...decision, status: "Approved" },
-    });
-    await submit(buyer, 409);
-    await users.updateOne({ _id: buyer.id }, { $set: {
-      role: "Seller", store: { name: "Studio", description: input.description },
-    } });
+    await review(first.id, approve, 409);
+    assert.equal((await own(buyer)).status, "Pending");
+
+    // Fail the promotion after the decision write to verify transaction rollback.
+    await users.updateOne({ _id: buyer.id }, { $set: { status: "Blocked" } });
+    await review(next.id, approve, 409);
+    const rolledBack = await sellerApplications.findOne({ _id: new ObjectId(next.id) });
+    assert.equal(rolledBack.status, "Pending");
+    assert.equal(rolledBack.reviewedBy, undefined);
+    await users.updateOne({ _id: buyer.id }, { $set: { status: "Active" } });
+
+    const secondAdmin = await fixture(true);
+    const decisions = await Promise.all([
+      review(next.id, approve, [200, 409]),
+      review(next.id, approve, [200, 409], secondAdmin),
+    ]);
+    assert.deepEqual(decisions.map(r => r.status).sort(), [200, 409]);
+    await review(next.id, reject, 409);
+    const promoted = await users.findOne({ _id: buyer.id });
+    assert.equal(promoted.role, "Seller");
+    assert.deepEqual(promoted.store, { name: "Studio", description: input.description });
+    const approved = await sellerApplications.findOne({ _id: new ObjectId(next.id) });
+    assert.ok(approved.reviewedBy.equals(promoted.roleChangedBy));
+    assert.equal(await db.collection("session").countDocuments({ userId: buyer.id }), 0);
+    await request("/applications/me", "GET", undefined, buyer, 401);
     const seller = await login(buyer);
     assert.equal((await own(seller)).status, "Approved");
     await submit(seller, 403);
     assert.equal(await own(other), null);
+    await request(basePath, "GET", undefined, seller, 403);
+    await submit(other, 201);
+    const pending = await own(other);
+    await users.updateOne({ _id: other.id }, { $set: { role: "Admin" } });
+    const ownAdmin = await login(other);
+    const denied = await review(pending.id, approve, 403, ownAdmin);
+    assert.equal(denied.body.error.code, "SELF_REVIEW");
+    console.log("Verified Admin review, self-review denial, rollback, competing decisions and session revocation.");
     console.log("Verified rejection feedback, new attempt, retained history and approved Seller access.");
   } catch (error) {
     console.error("Application check failed", error.name, error.stack?.match(/applications\.atlas\.mjs:\d+/)?.[0]);
