@@ -1,4 +1,4 @@
-import type { ClientSession } from "mongodb";
+import type { ClientSession, ObjectId } from "mongodb";
 import type { Marketplace } from "../../database/collections.js";
 import { ApiError } from "../../shared/errors/ApiError.js";
 import { parseProductFile, type FilePolicy } from "./product-file.js";
@@ -15,14 +15,19 @@ export async function validateProduct(
 ) {
   const product = parseProductFields(fields);
   const metadata = parseProductFile(file, policy);
+  await activeCategory(categories, product.categoryId, session);
+  return { ...product, file: metadata };
+}
+
+export async function activeCategory(categories: Marketplace["categories"], categoryId: ObjectId, session?: ClientSession) {
   const active = await categories.findOne(
-    { _id: product.categoryId, active: true },
-    { projection: { _id: 1 }, ...(session ? { session } : {}) },
+    { _id: categoryId, active: true },
+    { projection: { name: 1 }, ...(session ? { session } : {}) },
   );
   if (!active) {
     throw new ApiError(422, "INVALID_CATEGORY", "Choose an active category.", {
       categoryId: "This category is no longer available.",
     });
   }
-  return { ...product, file: metadata };
+  return active.name;
 }

@@ -4,6 +4,7 @@
   "description": "Express API for the Nexora digital marketplace",
   "private": true,
   "scripts": {
+    "products:verify": "node --env-file-if-exists=.env --import tsx tests/products.atlas.mjs",
     "applications:verify": "node --env-file-if-exists=.env --import tsx tests/applications.atlas.mjs",
     "security:verify": "node --env-file-if-exists=.env --import tsx tests/security.atlas.mjs",
     "auth:setup": "node --env-file-if-exists=.env --import tsx src/database/auth-indexes.ts auth-indexes",

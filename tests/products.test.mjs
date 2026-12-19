@@ -4,6 +4,8 @@ import { Long, ObjectId } from "mongodb";
 import { parseProductFields } from "../src/modules/products/products.schema.ts";
 import { parseProductFile } from "../src/modules/products/product-file.ts";
 import { validateProduct } from "../src/modules/products/products.service.ts";
+import { expectedRevision, productFilters, productId, productInput, searchTerms } from "../src/modules/products/products.input.ts";
+import { sellerView } from "../src/modules/products/products.read.ts";
 
 const categoryId = new ObjectId();
 const fields = {
@@ -15,6 +17,43 @@ const fields = {
 // Small fixture limits exercise both sides of the threshold without real uploads.
 const policy = { maxBytes: 1024, formats: [{ extension: "zip", mime: "application/zip" }] };
 const file = { filename: "icons.ZIP", mime: "application/zip", bytes: 1024 };
+
+test("product filters and revision checks reject invalid requests", () => {
+  assert.equal(expectedRevision("2"), 2);
+  for (const value of [undefined, 0, -1, "2x", ["1"], 1.5]) {
+    assert.throws(() => expectedRevision(value), { code: "INVALID_REVISION" });
+  }
+  assert.throws(() => productId("invalid"), { code: "INVALID_ID" });
+  assert.throws(() => productFilters({ status: ["Pending"] }), { code: "INVALID_STATUS" });
+  assert.deepEqual(productFilters({ status: "Archived" }).filter, { status: "Archived" });
+});
+
+test("partial edits retain omitted values and validate the complete price pair", () => {
+  const current = productInput({ ...fields, discountPrice: "400", software: "Figma" });
+  assert.throws(() => productInput({ regular: "300" }, current), { code: "INVALID_PRODUCT" });
+  assert.throws(() => productInput({ sellerId: "other" }, current), { code: "INVALID_PRODUCT" });
+  const updated = productInput({ tags: "new", discountPrice: "", software: "" }, current);
+  assert.deepEqual(updated.tags, ["new"]);
+  assert.equal(updated.discountPrice, undefined);
+  assert.equal(updated.software, undefined);
+  assert.equal(updated.effectivePrice.toNumber(), 35000);
+  assert.equal(updated.title, current.title);
+});
+
+test("Seller responses hide keys and internal moderation fields", () => {
+  const product = {
+    ...productInput(fields), _id: new ObjectId(), file: { type: "zip", version: 1, bytes: 4, key: "private" },
+    reviewedBy: new ObjectId(), status: "Rejected", rejectionReason: "More detail needed",
+  };
+  const view = sellerView(product, "Icons", true);
+  assert.equal(view.file.key, undefined);
+  assert.equal(view.reviewedBy, undefined);
+  assert.equal(view.rejectionReason, product.rejectionReason);
+  assert.equal(sellerView(product, "Icons").file, undefined);
+  const terms = searchTerms(product, "Nexora Studio", "Icons", "zip");
+  for (const term of ["studio", "icons", "design", "zip", "original"]) assert.ok(terms.includes(term));
+  assert.equal(terms.length, new Set(terms).size);
+});
 
 test("map names, trim labels and derive BSON prices from integer poisha", () => {
   const product = parseProductFields(fields);
