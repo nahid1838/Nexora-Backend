@@ -7,11 +7,11 @@ import { productFilters, productId } from "./products.input.js";
 type Audience = "admin" | "public";
 
 // Join only the seller and category fields needed for a listing.
-function listingPipeline(audience: Audience, match: Document): Document[] {
+function listingPipeline(audience: Audience, match: Document, best = false): Document[] {
   const isPublic = audience === "public";
   const stages: Document[] = [
     { $match: { ...match, deletedAt: { $exists: false }, ...(isPublic ? { status: "Approved" } : {}) } },
-    { $sort: isPublic ? { publishedAt: -1, _id: -1 } : { createdAt: -1, _id: -1 } },
+    { $sort: best ? { totalSales: -1, _id: -1 } : isPublic ? { publishedAt: -1, _id: -1 } : { createdAt: -1, _id: -1 } },
     { $lookup: {
       from: "users", localField: "sellerId", foreignField: "_id", as: "seller",
       pipeline: [{ $project: { name: 1, "store.name": 1, status: 1, role: 1 } }],
@@ -65,8 +65,26 @@ export async function catalog(audience: Audience, query: Record<string, unknown>
   }
 
   const { collections } = await getDatabase();
+  const best = audience === "public" && query.sort === "best";
+  if (best) match.totalSales = { $gt: 0 };
+  if (audience === "public" && query.category !== undefined) {
+    if (typeof query.category !== "string" || !/^[a-z0-9-]{1,512}$/.test(query.category)) {
+      throw new ApiError(400, "INVALID_CATEGORY", "Choose a valid category.");
+    }
+    const category = await collections.categories.findOne({ slug: query.category, active: true });
+    if (!category) return paginated([], 0, { page, pageSize });
+    match.categoryId = category._id;
+  }
+  if (audience === "public" && query.q !== undefined) {
+    if (typeof query.q !== "string" || query.q.length > 120) {
+      throw new ApiError(400, "INVALID_QUERY", "Use up to 120 characters.");
+    }
+    const words = query.q.normalize("NFKC").toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu);
+    if (!words && query.q.trim()) return paginated([], 0, { page, pageSize });
+    if (words) match.searchTerms = { $all: words };
+  }
   const result = await collections.products.aggregate([
-    ...listingPipeline(audience, match),
+    ...listingPipeline(audience, match, best),
     { $facet: {
       rows: [{ $skip: (page - 1) * pageSize }, { $limit: pageSize }, projection(audience, false)],
       count: [{ $count: "total" }],

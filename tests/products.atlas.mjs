@@ -146,6 +146,12 @@ await runCommand(async ({ db, collections }) => {
       assert.equal(key in visible, false);
     }
     assert.equal((await publicList()).meta.total, 1);
+    const search = async query => (await request("/products" + bySeller + "&" + query, "GET")).meta.total;
+    assert.equal(await search("q=ICONS+design&category=" + category.slug), 1);
+    assert.equal(await search("q=icons+unrelated"), 0);
+    assert.equal(await search("category=missing-category"), 0);
+    assert.equal(await search("sort=best"), 0);
+    assert.equal(await search("onSale=true"), 1);
     assert.equal((await request("/products" + bySeller + "&onSale=false", "GET")).meta.total, 0);
     const categoryCount = async () => {
       const response = await request("/categories", "GET");
@@ -180,6 +186,7 @@ await runCommand(async ({ db, collections }) => {
       },
     });
     await products.updateOne(filter, { $set: { totalSales: 1 } });
+    assert.equal(await search("sort=best"), 1);
     await request(path, "PATCH", seller, multipart({ revision: 4, name: "Icons" }), 409);
     const race = await Promise.all(["Version A", "Version B"].map(name =>
       request(path, "PATCH", seller, multipart({ revision: 4, name, discountPrice: "" }, true), [200, 409])));
