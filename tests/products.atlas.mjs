@@ -114,6 +114,14 @@ await runCommand(async ({ db, collections }) => {
     const publicPath = "/products/" + data.id;
     const bySeller = "?sellerId=" + seller.id.toHexString();
     const publicList = () => request("/products" + bySeller, "GET");
+    const storePath = "/creators/" + seller.id.toHexString();
+    await request("/creators/invalid", "GET", null, undefined, 404);
+    await request("/creators/" + buyer.id, "GET", null, undefined, 404);
+    await request("/creators/" + admin.id, "GET", null, undefined, 404);
+    await request(storePath + "?page=0", "GET", null, undefined, 400);
+    const pendingStore = await request(storePath, "GET");
+    assert.equal(pendingStore.data.productCount, 0);
+    assert.deepEqual(pendingStore.data.products, []);
     const highlights = async () => {
       const { data: home } = await request("/home", "GET");
       assert.ok(home.trending.length <= 4 && home.creators.length <= 5);
@@ -173,7 +181,18 @@ await runCommand(async ({ db, collections }) => {
     assert.equal(approved.creator.productCount, 1);
     assert.equal(approved.creator.name, "Test studio");
     assert.equal(approved.creator.email, undefined);
+    const store = await request(storePath + "?pageSize=1&sellerId=" + other.id, "GET");
+    assert.deepEqual(Object.keys(store.data).sort(), ["description", "id", "image", "name", "productCount", "products"]);
+    assert.equal(store.data.name, "Test studio");
+    assert.equal(store.data.description, "Test listing");
+    assert.equal(store.data.productCount, 1);
+    assert.equal(store.data.products[0].id, data.id);
+    assert.equal(store.data.products[0].file, undefined);
+    const secondPage = await request(storePath + "?page=2&pageSize=1", "GET");
+    assert.equal(secondPage.meta.total, 1);
+    assert.deepEqual(secondPage.data.products, []);
     await users.updateOne({ _id: seller.id }, { $set: { status: "Blocked" } });
+    await request(storePath, "GET", null, undefined, 404);
     await request(publicPath, "GET", null, undefined, 404);
     assert.equal((await publicList()).meta.total, 0);
     assert.equal(await categoryCount(), beforeBlock - 1);
@@ -250,6 +269,7 @@ await runCommand(async ({ db, collections }) => {
     await request(publicPath, "GET", null, undefined, 404);
     await decide(approve(5));
     await decide({ status: "Archived", revision: 6 });
+    assert.equal((await request(storePath, "GET")).data.productCount, 0);
     assert.deepEqual(await highlights(), { creator: undefined, product: undefined });
     await request(publicPath, "GET", null, undefined, 404);
     await request(path, "PATCH", seller, multipart({ revision: 7, name: "Edited" }), 409);

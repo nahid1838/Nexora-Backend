@@ -4,6 +4,7 @@ import { authRoutes } from "./modules/auth/auth.routes.js";
 import { userRoutes } from "./modules/users/users.routes.js";
 import { requestLimit } from "./middleware/rateLimit.js";
 import { categoryRoutes } from "./modules/categories/categories.routes.js";
+import { creatorRoutes } from "./modules/creators/creators.routes.js";
 import { checkOrigin } from "./middleware/checkOrigin.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { requestId } from "./middleware/requestId.js";
@@ -34,6 +35,7 @@ app.use("/api", userRoutes);
 app.use("/api/health", healthRoutes);
 app.use("/api/home", homeRoutes);
 app.use("/api/categories", categoryRoutes);
+app.use("/api/creators", creatorRoutes);
 
 app.use((_request, _response, next) => {
   next(new ApiError(404, "NOT_FOUND", "Route not found."));
