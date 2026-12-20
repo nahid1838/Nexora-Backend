@@ -113,6 +113,14 @@ await runCommand(async ({ db, collections }) => {
     const publicPath = "/products/" + data.id;
     const bySeller = "?sellerId=" + seller.id.toHexString();
     const publicList = () => request("/products" + bySeller, "GET");
+    const highlights = async () => {
+      const { data: home } = await request("/home", "GET");
+      assert.ok(home.trending.length <= 4 && home.creators.length <= 5);
+      return {
+        product: home.trending.find(row => row.id === data.id),
+        creator: home.creators.find(row => row.id === seller.id.toHexString()),
+      };
+    };
     const decide = (body, expected = 200, actor = admin) =>
       request(adminPath + "/status", "PATCH", actor, body, expected);
     const approve = revision => ({ status: "Approved", revision });
@@ -122,6 +130,7 @@ await runCommand(async ({ db, collections }) => {
     await decide({ status: "Rejected", revision: 1, reason: " " }, 422);
     await request(publicPath, "GET", null, undefined, 404);
     assert.equal((await publicList()).meta.total, 0);
+    assert.deepEqual(await highlights(), { creator: undefined, product: undefined });
     const pending = await request("/admin/products" + bySeller + "&status=Pending", "GET", admin);
     assert.equal(pending.meta.total, 1);
     assert.equal(pending.data[0].seller, "Test studio");
@@ -158,10 +167,16 @@ await runCommand(async ({ db, collections }) => {
       return response.data.find(row => row.id === fields.categoryId).productCount;
     };
     const beforeBlock = await categoryCount();
+    const approved = await highlights();
+    assert.equal(approved.product, undefined);
+    assert.equal(approved.creator.productCount, 1);
+    assert.equal(approved.creator.name, "Test studio");
+    assert.equal(approved.creator.email, undefined);
     await users.updateOne({ _id: seller.id }, { $set: { status: "Blocked" } });
     await request(publicPath, "GET", null, undefined, 404);
     assert.equal((await publicList()).meta.total, 0);
     assert.equal(await categoryCount(), beforeBlock - 1);
+    assert.equal((await highlights()).creator, undefined);
     await users.updateOne({ _id: seller.id }, { $set: { status: "Active" } });
     assert.equal(await categoryCount(), beforeBlock);
     console.log("Verified Admin review, rejection feedback, concurrent approval and public projections.");
@@ -185,6 +200,16 @@ await runCommand(async ({ db, collections }) => {
         validationStatus: "VALID", risk: "0",
       },
     });
+    const paid = await highlights();
+    assert.equal(paid.product.id, data.id);
+    assert.equal(paid.product.seller, "Test studio");
+    assert.equal(paid.product.effectivePrice, 8500);
+    assert.equal(paid.product.regular, 9500);
+    assert.equal(paid.product.ratingCount, 0);
+    assert.equal(paid.product.file, undefined);
+    await request("/home?creatorPage=0", "GET", null, undefined, 400);
+    const expanded = await request("/home?creatorPage=1", "GET");
+    assert.ok(expanded.data.creators.some(row => row.id === seller.id.toHexString()));
     await products.updateOne(filter, { $set: { totalSales: 1 } });
     assert.equal(await search("sort=best"), 1);
     await request(path, "PATCH", seller, multipart({ revision: 4, name: "Icons" }), 409);
@@ -204,6 +229,7 @@ await runCommand(async ({ db, collections }) => {
     await request(publicPath, "GET", null, undefined, 404);
     await decide(approve(5));
     await decide({ status: "Archived", revision: 6 });
+    assert.deepEqual(await highlights(), { creator: undefined, product: undefined });
     await request(publicPath, "GET", null, undefined, 404);
     await request(path, "PATCH", seller, multipart({ revision: 7, name: "Edited" }), 409);
     assert.equal((await request(root + "?status=Archived", "GET", seller)).meta.total, 1);

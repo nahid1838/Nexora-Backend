@@ -8,6 +8,7 @@ import { checkOrigin } from "./middleware/checkOrigin.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { requestId } from "./middleware/requestId.js";
 import { healthRoutes } from "./modules/health/health.routes.js";
+import { homeRoutes } from "./modules/home/home.routes.js";
 import { imageRoutes } from "./modules/images/images.routes.js";
 import { adminProductRoutes, publicProductRoutes, sellerProductRoutes } from "./modules/products/products.routes.js";
 import { ApiError } from "./shared/errors/ApiError.js";
@@ -31,6 +32,7 @@ app.use("/api/admin/applications", adminApplicationRoutes);
 app.use("/api", userRoutes);
 
 app.use("/api/health", healthRoutes);
+app.use("/api/home", homeRoutes);
 app.use("/api/categories", categoryRoutes);
 
 app.use((_request, _response, next) => {

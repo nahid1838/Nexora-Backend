@@ -7,14 +7,14 @@ import { productFilters, productId } from "./products.input.js";
 type Audience = "admin" | "public";
 
 // Join only the seller and category fields needed for a listing.
-function listingPipeline(audience: Audience, match: Document, best = false): Document[] {
+export function listingPipeline(audience: Audience, match: Document, best = false): Document[] {
   const isPublic = audience === "public";
   const stages: Document[] = [
     { $match: { ...match, deletedAt: { $exists: false }, ...(isPublic ? { status: "Approved" } : {}) } },
     { $sort: best ? { totalSales: -1, _id: -1 } : isPublic ? { publishedAt: -1, _id: -1 } : { createdAt: -1, _id: -1 } },
     { $lookup: {
       from: "users", localField: "sellerId", foreignField: "_id", as: "seller",
-      pipeline: [{ $project: { name: 1, "store.name": 1, status: 1, role: 1 } }],
+      pipeline: [{ $project: { name: 1, "store.name": 1, image: 1, status: 1, role: 1 } }],
     } },
     { $unwind: { path: "$seller", preserveNullAndEmptyArrays: !isPublic } },
     { $lookup: {
@@ -30,7 +30,7 @@ function listingPipeline(audience: Audience, match: Document, best = false): Doc
 }
 
 // Allowlist all output fields. Never include the storage key or the joined account.
-function projection(audience: Audience, detail: boolean) {
+export function projection(audience: Audience, detail: boolean) {
   const fields: Document = {
     _id: 0, id: { $toString: "$_id" }, name: "$title", thumbnail: 1,
     sellerId: { $toString: "$sellerId" }, seller: { $ifNull: ["$seller.store.name", "$seller.name"] },
