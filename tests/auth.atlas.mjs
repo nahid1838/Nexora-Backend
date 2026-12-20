@@ -58,6 +58,7 @@ await runCommand(async ({ db, collections }) => {
     cookie = signupCookie.split(";")[0];
     const created = await success.json();
     assert.equal(created.user.role, "Buyer");
+    assert.equal(created.user.image, input.image);
     assert.ok(cookie.includes("session_token="));
     assert.equal(created.token, undefined);
     const user = await collections.users.findOne({ email });

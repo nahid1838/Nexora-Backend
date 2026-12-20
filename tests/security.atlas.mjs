@@ -64,11 +64,17 @@ await runCommand(async ({ db, collections }) => {
     const search = "/admin/users?role=Buyer&status=Active&pageSize=1&q=" + encodeURIComponent(buyer.credentials.email);
     const list = (await request(search, "GET", undefined, a)).body;
     assert.deepEqual(list.meta, { page: 1, pageSize: 1, total: 1, totalPages: 1 });
-    assert.deepEqual(Object.keys(list.data[0]).sort(), ["createdAt", "email", "id", "name", "role", "status"]);
+    assert.deepEqual(Object.keys(list.data[0]).sort(), ["createdAt", "email", "id", "image", "name", "role", "status"]);
+    assert.equal(list.data[0].image, "https://example.invalid/avatar");
     assert.equal(list.data[0].id, buyer.id.toHexString());
     const detail = (await request(adminPath, "GET", undefined, a)).body.data;
     assert.equal(detail.sellerEligible, false);
     assert.equal(detail.id, list.data[0].id);
+    assert.equal(detail.image, list.data[0].image);
+    // Simulate an account without a photo. Profile edits only accept HTTPS URLs.
+    await users.updateOne({ _id: buyer.id, email: buyer.credentials.email }, { $unset: { image: "" } });
+    assert.equal((await request("/me", "GET", undefined, buyer)).body.data.image, null);
+    assert.equal((await request(adminPath, "GET", undefined, a)).body.data.image, null);
     assert.equal(detail.cartProductIds, undefined);
     await request("/me", "PATCH", { role: "Admin" }, buyer, 422);
     await request("/me", "PATCH", { userId: a.id.toHexString(), name: "Wrong" }, buyer, 422);

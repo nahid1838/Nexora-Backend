@@ -73,7 +73,7 @@ authRoutes.use(async (request, response) => {
   const user = body?.user;
   if (user && user.status !== "Active") throw new ApiError(403, "FORBIDDEN", "Account unavailable.");
   response.json({
-    user: user ? { id: user.id, name: user.name, role: user.role } : null,
+    user: user ? { id: user.id, name: user.name, role: user.role, image: user.image ?? null } : null,
     google: Boolean(google),
   });
 });

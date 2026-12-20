@@ -15,7 +15,8 @@ const listSchema = z.strictObject({
 
 // Keep the response independent of Better Auth and private marketplace fields.
 const summary = {
-  _id: 0, id: { $toString: "$_id" }, name: 1, email: 1, role: 1, status: 1, createdAt: 1,
+  _id: 0, id: { $toString: "$_id" }, name: 1, email: 1, image: { $ifNull: ["$image", null] },
+  role: 1, status: 1, createdAt: 1,
 };
 
 export function userFilters(query: Record<string, unknown>) {
