@@ -9,7 +9,7 @@ import { errorHandler } from "./middleware/errorHandler.js";
 import { requestId } from "./middleware/requestId.js";
 import { healthRoutes } from "./modules/health/health.routes.js";
 import { imageRoutes } from "./modules/images/images.routes.js";
-import { sellerProductRoutes } from "./modules/products/products.routes.js";
+import { adminProductRoutes, publicProductRoutes, sellerProductRoutes } from "./modules/products/products.routes.js";
 import { ApiError } from "./shared/errors/ApiError.js";
 
 export const app = express();
@@ -24,6 +24,8 @@ app.use(express.json({ limit: "100kb" }));
 app.use("/api/auth", authRoutes);
 app.use("/api/images", imageRoutes(2 * 1024 * 1024));
 app.use("/api/seller/products", requestLimit(90), sellerProductRoutes());
+app.use("/api/admin/products", adminProductRoutes);
+app.use("/api/products", publicProductRoutes);
 app.use("/api/applications", applicationRoutes);
 app.use("/api/admin/applications", adminApplicationRoutes);
 app.use("/api", userRoutes);

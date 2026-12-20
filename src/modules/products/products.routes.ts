@@ -1,11 +1,40 @@
 import { Router } from "express";
 import { privateStorage } from "../../integrations/storage/supabase.js";
-import { verifySeller } from "../../middleware/requireRole.js";
+import { verifyAdmin, verifySeller } from "../../middleware/requireRole.js";
 import { verifyToken } from "../../middleware/verifyToken.js";
 import { sellerUpload } from "./private-file.js";
 import { expectedRevision, productFilters, productId } from "./products.input.js";
 import { listProducts, productDetail } from "./products.read.js";
 import { archiveProduct, saveProduct } from "./products.write.js";
+import { catalog, catalogDetail } from "./products.catalog.js";
+import { moderateProduct, parseDecision, parseDeletion } from "./products.moderation.js";
+
+export const publicProductRoutes = Router();
+publicProductRoutes.get("/", async (request, response) => {
+  response.json(await catalog("public", request.query));
+});
+publicProductRoutes.get("/:id", async (request, response) => {
+  response.json({ data: await catalogDetail("public", productId(request.params.id)) });
+});
+
+export const adminProductRoutes = Router();
+adminProductRoutes.use(verifyToken, verifyAdmin);
+adminProductRoutes.get("/", async (request, response) => {
+  response.json(await catalog("admin", request.query));
+});
+adminProductRoutes.get("/:id", async (request, response) => {
+  response.json({ data: await catalogDetail("admin", productId(request.params.id)) });
+});
+adminProductRoutes.patch("/:id/status", async (request, response) => {
+  const id = productId(request.params.id);
+  const data = await moderateProduct(response.locals.identity, id, parseDecision(request.body));
+  response.json({ data });
+});
+adminProductRoutes.delete("/:id", async (request, response) => {
+  const id = productId(request.params.id);
+  await moderateProduct(response.locals.identity, id, parseDeletion(request.body));
+  response.sendStatus(204);
+});
 
 export function sellerProductRoutes(connect = privateStorage) {
   const router = Router();

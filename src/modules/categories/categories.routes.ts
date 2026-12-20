@@ -10,6 +10,11 @@ export const categoryPipeline = [
     from: "products", localField: "_id", foreignField: "categoryId",
     pipeline: [
       { $match: { status: "Approved", deletedAt: { $exists: false } } },
+      { $lookup: {
+        from: "users", localField: "sellerId", foreignField: "_id", as: "seller",
+        pipeline: [{ $match: { role: "Seller", status: "Active" } }, { $project: { _id: 1 } }],
+      } },
+      { $match: { "seller.0": { $exists: true } } },
       { $count: "count" },
     ],
     as: "approved",

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import express from "express";
-import { ObjectId } from "mongodb";
+import { Long, ObjectId } from "mongodb";
 import { app } from "../src/app.ts";
 import { env } from "../src/config/env.ts";
 import { runCommand } from "../src/database/command.ts";
@@ -27,6 +27,7 @@ await runCommand(async ({ db, collections }) => {
   await once(server, "listening");
   const base = "http://127.0.0.1:" + server.address().port + "/api";
   const emails = [];
+  const orderId = new ObjectId();
   const { users, products, categories } = collections;
 
   async function request(path, method, actor, body, expected = 200) {
@@ -108,37 +109,119 @@ await runCommand(async ({ db, collections }) => {
     await request(path, "DELETE", other, { revision: 1 }, 404);
     console.log("Verified protected creation, listing, file privacy and cross-Seller restrictions.");
 
-    // Simulate moderation only on the temporary listing. Admin APIs belong to 07.05.
-    const audit = { reviewedBy: admin.id, reviewedAt: new Date() };
-    await products.updateOne(filter, { $set: { ...audit, status: "Rejected", rejectionReason: "More detail" } });
+    const adminPath = "/admin/products/" + data.id;
+    const publicPath = "/products/" + data.id;
+    const bySeller = "?sellerId=" + seller.id.toHexString();
+    const publicList = () => request("/products" + bySeller, "GET");
+    const decide = (body, expected = 200, actor = admin) =>
+      request(adminPath + "/status", "PATCH", actor, body, expected);
+    const approve = revision => ({ status: "Approved", revision });
+    await request(adminPath, "GET", null, undefined, 401);
+    await request(adminPath, "GET", buyer, undefined, 403);
+    await decide(approve(1), 403, seller);
+    await decide({ status: "Rejected", revision: 1, reason: " " }, 422);
+    await request(publicPath, "GET", null, undefined, 404);
+    assert.equal((await publicList()).meta.total, 0);
+    const pending = await request("/admin/products" + bySeller + "&status=Pending", "GET", admin);
+    assert.equal(pending.meta.total, 1);
+    assert.equal(pending.data[0].seller, "Test studio");
+    const detail = (await request(adminPath, "GET", admin)).data;
+    assert.equal(detail.file.version, 1);
+    assert.equal(detail.file.key, undefined);
+    await decide({ status: "Rejected", revision: 1, reason: "More detail" });
+    await decide(approve(1), 409);
+    await request(publicPath, "GET", null, undefined, 404);
     assert.equal((await request(path, "GET", seller)).data.rejectionReason, "More detail");
-    const updated = await request(path, "PATCH", seller, multipart({ revision: 1, description: "Detailed" }));
+    const updated = await request(path, "PATCH", seller, multipart({ revision: 2, description: "Detailed" }));
     assert.equal(updated.data.status, "Pending");
     assert.equal(updated.data.rejectionReason, undefined);
     assert.equal(updated.data.file.version, 1);
-    await products.updateOne(filter, { $set: { ...audit, status: "Approved", publishedAt: new Date(), totalSales: 2 } });
-    await request(path, "PATCH", seller, multipart({ revision: 2, name: "Icons" }), 409);
+    const decisions = await Promise.all([decide(approve(3), [200, 409]), decide(approve(3), [200, 409])]);
+    assert.deepEqual(decisions.map(result => result.status).sort(), [200, 409]);
+    const visible = (await request(publicPath, "GET")).data;
+    assert.equal(visible.effectivePrice, 8500);
+    assert.equal(visible.seller, "Test studio");
+    assert.deepEqual(Object.keys(visible.file).sort(), ["bytes", "type"]);
+    for (const key of ["reviewedBy", "reviewedAt", "revision", "rejectionReason", "searchTerms", "email"]) {
+      assert.equal(key in visible, false);
+    }
+    assert.equal((await publicList()).meta.total, 1);
+    assert.equal((await request("/products" + bySeller + "&onSale=false", "GET")).meta.total, 0);
+    const categoryCount = async () => {
+      const response = await request("/categories", "GET");
+      return response.data.find(row => row.id === fields.categoryId).productCount;
+    };
+    const beforeBlock = await categoryCount();
+    await users.updateOne({ _id: seller.id }, { $set: { status: "Blocked" } });
+    await request(publicPath, "GET", null, undefined, 404);
+    assert.equal((await publicList()).meta.total, 0);
+    assert.equal(await categoryCount(), beforeBlock - 1);
+    await users.updateOne({ _id: seller.id }, { $set: { status: "Active" } });
+    assert.equal(await categoryCount(), beforeBlock);
+    console.log("Verified Admin review, rejection feedback, concurrent approval and public projections.");
+
+    // Keep a temporary paid snapshot of version 1 through replacement and deletion.
+    const now = new Date();
+    const total = Long.fromNumber(8500);
+    await collections.orders.insertOne({
+      _id: orderId, buyerId: buyer.id, buyerEmailSnapshot: "fixture@example.invalid",
+      status: "Completed", currency: "BDT", createdAt: now, updatedAt: now, paidAt: now,
+      subtotal: original.regular, discount: Long.fromNumber(1000), total,
+      idempotencyKey: orderId.toHexString(), requestFingerprint: orderId.toHexString(), events: [],
+      items: [{
+        productId: original._id, sellerId: seller.id, title: original.title, quantity: 1,
+        privateKey: original.file.key, fileVersion: 1, regular: original.regular, discount: Long.fromNumber(1000),
+        paidAmount: total, commission: Long.fromNumber(850), net: Long.fromNumber(7650),
+      }],
+      payment: {
+        gateway: "SSLCommerz", tranId: orderId.toHexString(), valId: orderId.toHexString(),
+        status: "Paid", validatedAmount: total, validatedCurrency: "BDT", validatedAt: now,
+        validationStatus: "VALID", risk: "0",
+      },
+    });
+    await products.updateOne(filter, { $set: { totalSales: 1 } });
+    await request(path, "PATCH", seller, multipart({ revision: 4, name: "Icons" }), 409);
     const race = await Promise.all(["Version A", "Version B"].map(name =>
-      request(path, "PATCH", seller, multipart({ revision: 2, name, discountPrice: "" }, true), [200, 409])));
+      request(path, "PATCH", seller, multipart({ revision: 4, name, discountPrice: "" }, true), [200, 409])));
     assert.deepEqual(race.map(r => r.status).sort(), [200, 409]);
     const next = await products.findOne(filter);
     assert.equal(next.status, "Pending");
-    assert.equal(next.revision, 3);
-    assert.equal(next.totalSales, 2);
+    assert.equal(next.revision, 5);
+    assert.equal(next.totalSales, 1);
     assert.equal(next.publishedAt, undefined);
     assert.equal(next.reviewedBy, undefined);
     assert.equal(next.file.version, 2);
     assert.equal(next.effectivePrice.toNumber(), 9500);
     assert.ok(files.has(original.file.key) && files.has(next.file.key));
     assert.equal(files.size, 2);
-    await request(path, "DELETE", seller, { revision: 2 }, 409);
-    await request(path, "DELETE", seller, { revision: 3 }, 204);
-    await request(path, "PATCH", seller, multipart({ revision: 4, name: "Edited" }), 409);
+    await request(publicPath, "GET", null, undefined, 404);
+    await decide(approve(5));
+    await decide({ status: "Archived", revision: 6 });
+    await request(publicPath, "GET", null, undefined, 404);
+    await request(path, "PATCH", seller, multipart({ revision: 7, name: "Edited" }), 409);
     assert.equal((await request(root + "?status=Archived", "GET", seller)).meta.total, 1);
+    await users.updateOne({ _id: other.id }, { $set: { wishlistProductIds: [original._id], cartProductIds: [original._id] } });
+    await request(adminPath, "DELETE", admin, { revision: 6 }, 409);
+    await request(adminPath, "DELETE", admin, { revision: 7 }, 204);
+    await request(adminPath, "GET", admin, undefined, 404);
+    await request(path, "GET", seller, undefined, 404);
+    await request(publicPath, "GET", null, undefined, 404);
+    assert.equal((await publicList()).meta.total, 0);
+    assert.ok((await products.findOne(filter)).deletedAt);
+    const accountAfter = await users.findOne({ _id: other.id });
+    assert.deepEqual(accountAfter.cartProductIds, []);
+    assert.deepEqual(accountAfter.wishlistProductIds, []);
+    const purchase = await collections.orders.findOne({ _id: orderId });
+    assert.equal(purchase.items[0].privateKey, original.file.key);
+    assert.equal(purchase.items[0].fileVersion, 1);
     assert.equal(files.size, 2);
-    console.log("Verified re-review, competing edits, retained versions, invalid revisions and archive.");
+    const second = await request(root, "POST", seller, multipart(fields, true), 201);
+    await request(root + "/" + second.data.id, "DELETE", seller, { revision: 2 }, 409);
+    await request(root + "/" + second.data.id, "DELETE", seller, { revision: 1 }, 204);
+    console.log("Verified re-review, competing edits, archive, deletion and preserved purchased versions.");
   } finally {
     server.close();
+    await collections.orders.deleteOne({ _id: orderId, "payment.tranId": orderId.toHexString() });
     for (const user of await users.find({ email: { $in: emails } }).toArray()) {
       await products.deleteMany({ sellerId: user._id });
       await db.collection("session").deleteMany({ userId: user._id });
