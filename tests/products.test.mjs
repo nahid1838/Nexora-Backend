@@ -4,11 +4,19 @@ import { Long, ObjectId } from "mongodb";
 import { parseProductFields } from "../src/modules/products/products.schema.ts";
 import { parseProductFile } from "../src/modules/products/product-file.ts";
 import { validateProduct } from "../src/modules/products/products.service.ts";
-import { catalogFilters, searchWords } from "../src/modules/products/catalog-filters.ts";
+import { catalogFilters, readCatalogSort, searchWords } from "../src/modules/products/catalog-filters.ts";
 import { expectedRevision, productFilters, productId, productInput, searchTerms } from "../src/modules/products/products.input.ts";
 import { sellerView } from "../src/modules/products/products.read.ts";
 
 const categoryId = new ObjectId();
+test("catalog sorting defaults to recent and rejects unknown or repeated values", () => {
+  assert.equal(readCatalogSort(undefined), "recent");
+  for (const sort of ["recent", "best", "priceAsc", "priceDesc"]) assert.equal(readCatalogSort(sort), sort);
+  for (const bad of ["", "price", "constructor", ["best", "recent"], { price: 1 }]) {
+    assert.throws(() => readCatalogSort(bad), { code: "INVALID_SORT" });
+  }
+});
+
 test("catalog search normalizes Unicode and removes repeated terms", () => {
   assert.deepEqual(searchWords("ＦＩＧＭＡ, figma / বাংলা ZIP"), ["figma", "বাংলা", "zip"]);
   assert.deepEqual(searchWords("..."), []);

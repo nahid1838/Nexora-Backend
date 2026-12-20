@@ -2,6 +2,22 @@ import { z } from "zod";
 import { poisha } from "../../database/values.js";
 import { ApiError } from "../../shared/errors/ApiError.js";
 
+// A unique second key keeps equal prices, publication dates and sales in a stable order.
+export const catalogSorts = {
+  recent: { publishedAt: -1, _id: -1 },
+  best: { totalSales: -1, _id: -1 },
+  priceAsc: { effectivePrice: 1, _id: 1 },
+  priceDesc: { effectivePrice: -1, _id: -1 },
+} as const;
+
+export type CatalogSort = keyof typeof catalogSorts;
+
+export function readCatalogSort(value: unknown): CatalogSort {
+  if (value === undefined) return "recent";
+  if (value === "recent" || value === "best" || value === "priceAsc" || value === "priceDesc") return value;
+  throw new ApiError(400, "INVALID_SORT", "Choose a supported product sort order.");
+}
+
 // The same tokenizer is used when saving a product and when matching a search.
 export function searchWords(value: string) {
   const words = value.normalize("NFKC").toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];

@@ -3,16 +3,16 @@ import { getDatabase } from "../../database/client.js";
 import { ApiError } from "../../shared/errors/ApiError.js";
 import { paginated, readPagination } from "../../shared/pagination.js";
 import { productFilters, productId } from "./products.input.js";
-import { catalogFilters, searchWords } from "./catalog-filters.js";
+import { catalogFilters, catalogSorts, readCatalogSort, searchWords, type CatalogSort } from "./catalog-filters.js";
 
 type Audience = "admin" | "public";
 
 // Join only the seller and category fields needed for a listing.
-export function listingPipeline(audience: Audience, match: Document, best = false): Document[] {
+export function listingPipeline(audience: Audience, match: Document, sort: CatalogSort = "recent"): Document[] {
   const isPublic = audience === "public";
   const stages: Document[] = [
     { $match: { ...match, deletedAt: { $exists: false }, ...(isPublic ? { status: "Approved" } : {}) } },
-    { $sort: best ? { totalSales: -1, _id: -1 } : isPublic ? { publishedAt: -1, _id: -1 } : { createdAt: -1, _id: -1 } },
+    { $sort: isPublic ? catalogSorts[sort] : { createdAt: -1, _id: -1 } },
     { $lookup: {
       from: "users", localField: "sellerId", foreignField: "_id", as: "seller",
       pipeline: [{ $project: { name: 1, "store.name": 1, image: 1, status: 1, role: 1 } }],
@@ -65,9 +65,9 @@ export async function catalog(audience: Audience, query: Record<string, unknown>
     match.discountPrice = { $exists: query.onSale === "true" };
   }
 
+  const sort = audience === "public" ? readCatalogSort(query.sort) : "recent";
+  if (sort === "best") match.totalSales = { $gt: 0 };
   const { collections } = await getDatabase();
-  const best = audience === "public" && query.sort === "best";
-  if (best) match.totalSales = { $gt: 0 };
   if (audience === "public" && query.category !== undefined) {
     if (typeof query.category !== "string" || !/^[a-z0-9-]{1,512}$/.test(query.category)) {
       throw new ApiError(400, "INVALID_CATEGORY", "Choose a valid category.");
@@ -85,7 +85,7 @@ export async function catalog(audience: Audience, query: Record<string, unknown>
     if (words.length) match.searchTerms = { $all: words };
   }
   const result = await collections.products.aggregate([
-    ...listingPipeline(audience, match, best),
+    ...listingPipeline(audience, match, sort),
     { $facet: {
       rows: [{ $skip: (page - 1) * pageSize }, { $limit: pageSize }, projection(audience, false)],
       count: [{ $count: "total" }],

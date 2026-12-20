@@ -180,6 +180,34 @@ await runCommand(async ({ db, collections }) => {
     assert.equal(await search("q=icons+unrelated"), 0);
     assert.equal(await search("category=missing-category"), 0);
     assert.equal(await search("sort=best"), 0);
+    await request("/products?sort=unsupported", "GET", null, undefined, 400);
+    await request("/products?sort=priceAsc&pageSize=51", "GET", null, undefined, 400);
+    // Keep identical sort keys on two listings and reverse the regular vs discounted prices.
+    const sample = await products.findOne(filter);
+    const variants = [7200, 7200, 9000].map((price, index) => ({
+      ...sample, _id: new ObjectId(), regular: Long.fromNumber(index === 2 ? 9500 : 12000),
+      effectivePrice: Long.fromNumber(price), discountPrice: Long.fromNumber(price),
+      publishedAt: new Date(index === 2 ? "2024-02-01" : "2024-01-01"),
+      totalSales: index === 2 ? 2 : 5,
+    }));
+    const ids = variants.map(product => product._id);
+    const [firstId, secondId, thirdId] = ids.map(id => id.toHexString());
+    const sorted = async sort => {
+      const url = "/products" + bySeller + "&q=icons&fileType=zip&onSale=true&category=" + category.slug + "&sort=" + sort;
+      const one = await request(url + "&pageSize=2", "GET");
+      const two = await request(url + "&pageSize=2&page=2", "GET");
+      assert.equal(one.meta.total, one.data.length + two.data.length);
+      return [...one.data, ...two.data].map(item => item.id);
+    };
+    try {
+      await products.insertMany(variants);
+      assert.deepEqual(await sorted("priceAsc"), [firstId, secondId, data.id, thirdId]);
+      assert.deepEqual(await sorted("priceDesc"), [thirdId, data.id, secondId, firstId]);
+      assert.deepEqual(await sorted("recent"), [data.id, thirdId, secondId, firstId]);
+      assert.deepEqual(await sorted("best"), [secondId, firstId, thirdId]);
+    } finally {
+      await products.deleteMany({ sellerId: seller.id, _id: { $in: ids } });
+    }
     assert.equal(await search("onSale=true"), 1);
     assert.equal((await request("/products" + bySeller + "&onSale=false", "GET")).meta.total, 0);
     const categoryCount = async () => {
