@@ -1,0 +1,68 @@
+import { getDatabase } from "../../database/client.js";
+import type { User } from "../../database/types.js";
+
+const timeZone = "Asia/Dhaka";
+
+// Use the same calendar months for every Admin, including around New Year.
+export function registrationMonths(now: Date) {
+  const parts = new Intl.DateTimeFormat("en", { timeZone, year: "numeric", month: "numeric" }).formatToParts(now);
+  const year = Number(parts.find(part => part.type === "year")?.value);
+  const month = Number(parts.find(part => part.type === "month")?.value);
+  return Array.from({ length: 6 }, (_, i) =>
+    new Date(Date.UTC(year, month - 6 + i, 1)).toISOString().slice(0, 7));
+}
+
+type UserCounts = {
+  roles: { _id: User["role"]; count: number }[];
+  registrations: { _id: string; count: number }[];
+};
+
+type CategoryCount = { name: string; count: number; pending: number };
+
+export async function adminOverview() {
+  const { collections } = await getDatabase();
+  const now = new Date();
+  const months = registrationMonths(now);
+  const [users, categories, pendingApplications] = await Promise.all([
+    collections.users.aggregate<UserCounts>([
+      { $facet: {
+        roles: [{ $group: { _id: "$role", count: { $sum: 1 } } }],
+        registrations: [
+          { $match: { createdAt: { $gte: new Date(months[0] + "-01T00:00:00+06:00"), $lte: now } } },
+          { $group: {
+            _id: { $dateToString: { date: "$createdAt", format: "%Y-%m", timezone: timeZone } },
+            count: { $sum: 1 },
+          } },
+        ],
+      } },
+    ]).next(),
+    collections.products.aggregate<CategoryCount>([
+      { $match: { deletedAt: { $exists: false } } },
+      { $group: {
+        _id: "$categoryId", count: { $sum: 1 },
+        pending: { $sum: { $cond: [{ $eq: ["$status", "Pending"] }, 1, 0] } },
+      } },
+      { $lookup: { from: "categories", localField: "_id", foreignField: "_id", as: "category" } },
+      { $project: {
+        _id: 0, count: 1, pending: 1,
+        name: { $ifNull: [{ $first: "$category.name" }, "Uncategorized"] },
+      } },
+      { $sort: { count: -1, name: 1 } },
+    ]).toArray(),
+    collections.sellerApplications.countDocuments({ status: "Pending" }),
+  ]);
+
+  const roles = { Buyer: 0, Seller: 0, Admin: 0 };
+  for (const row of users?.roles ?? []) roles[row._id] = row.count;
+  return {
+    totalUsers: roles.Buyer + roles.Seller + roles.Admin,
+    roles,
+    totalProducts: categories.reduce((total, row) => total + row.count, 0),
+    pendingProducts: categories.reduce((total, row) => total + row.pending, 0),
+    pendingApplications,
+    categories: categories.map(({ name, count }) => ({ name, count })),
+    registrations: months.map(month => ({
+      month, count: users?.registrations.find(row => row._id === month)?.count ?? 0,
+    })),
+  };
+}

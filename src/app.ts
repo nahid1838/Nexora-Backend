@@ -5,6 +5,7 @@ import { userRoutes } from "./modules/users/users.routes.js";
 import { requestLimit } from "./middleware/rateLimit.js";
 import { categoryRoutes } from "./modules/categories/categories.routes.js";
 import { creatorRoutes } from "./modules/creators/creators.routes.js";
+import { dashboardRoutes } from "./modules/dashboard/dashboard.routes.js";
 import { checkOrigin } from "./middleware/checkOrigin.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { requestId } from "./middleware/requestId.js";
@@ -30,6 +31,7 @@ app.use("/api/admin/products", adminProductRoutes);
 app.use("/api/products", publicProductRoutes);
 app.use("/api/applications", applicationRoutes);
 app.use("/api/admin/applications", adminApplicationRoutes);
+app.use("/api/dashboard", requestLimit(90), dashboardRoutes);
 app.use("/api", userRoutes);
 
 app.use("/api/health", healthRoutes);

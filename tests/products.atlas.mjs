@@ -92,6 +92,17 @@ await runCommand(async ({ db, collections }) => {
     const other = await account("Seller");
     const buyer = await account("Buyer");
     const admin = await account("Admin");
+    const dashboard = "/dashboard/admin";
+    await request(dashboard, "GET", null, undefined, 401);
+    await request(dashboard, "GET", buyer, undefined, 403);
+    await request(dashboard, "GET", seller, undefined, 403);
+    const overview = async () => (await request(dashboard, "GET", admin)).data;
+    const before = await overview();
+    assert.equal(before.totalUsers, await users.countDocuments());
+    assert.equal(before.roles.Seller, await users.countDocuments({ role: "Seller" }));
+    assert.equal(before.pendingApplications, await collections.sellerApplications.countDocuments({ status: "Pending" }));
+    assert.equal(before.registrations.length, 6);
+    assert.ok(before.registrations.at(-1).count >= 4);
     const category = await categories.findOne({ active: true });
     const root = "/seller/products";
     const fields = {
@@ -108,6 +119,11 @@ await runCommand(async ({ db, collections }) => {
     const form = multipart(fields, true);
     form.append("tags", "design");
     const { data } = await request(root, "POST", seller, form, 201);
+    const created = await overview();
+    assert.equal(created.totalProducts, before.totalProducts + 1);
+    assert.equal(created.pendingProducts, before.pendingProducts + 1);
+    const categoryTotal = stats => stats.categories.find(row => row.name === category.name)?.count ?? 0;
+    assert.equal(categoryTotal(created), categoryTotal(before) + 1);
     assert.equal(data.status, "Pending");
     assert.equal(data.revision, 1);
     assert.equal(data.effectivePrice, 8500);
@@ -349,6 +365,9 @@ await runCommand(async ({ db, collections }) => {
     await request(publicPath, "GET", null, undefined, 404);
     assert.equal((await publicList()).meta.total, 0);
     assert.ok((await products.findOne(filter)).deletedAt);
+    const removed = await overview();
+    assert.equal(removed.totalProducts, before.totalProducts);
+    assert.equal(removed.pendingProducts, before.pendingProducts);
     const accountAfter = await users.findOne({ _id: other.id });
     assert.deepEqual(accountAfter.cartProductIds, []);
     assert.deepEqual(accountAfter.wishlistProductIds, []);
