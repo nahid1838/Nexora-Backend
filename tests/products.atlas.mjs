@@ -28,6 +28,7 @@ await runCommand(async ({ db, collections }) => {
   const base = "http://127.0.0.1:" + server.address().port + "/api";
   const emails = [];
   const orderId = new ObjectId();
+  const reviewId = new ObjectId();
   const { users, products, categories } = collections;
 
   async function request(path, method, actor, body, expected = 200) {
@@ -207,6 +208,25 @@ await runCommand(async ({ db, collections }) => {
     assert.equal(paid.product.regular, 9500);
     assert.equal(paid.product.ratingCount, 0);
     assert.equal(paid.product.file, undefined);
+    const findReview = async () => {
+      const { data } = await request("/home", "GET");
+      assert.ok(data.reviews.length <= 4);
+      return data.reviews.find(row => row.id === reviewId.toHexString());
+    };
+    const review = { _id: reviewId };
+    await collections.reviews.insertOne({
+      ...review, orderId, buyerId: other.id, productId: original._id,
+      rating: 4, comment: "Clear instructions", status: "Visible", createdAt: new Date(), updatedAt: new Date(),
+    });
+    assert.equal(await findReview(), undefined);
+    await collections.reviews.updateOne(review, { $set: { buyerId: buyer.id } });
+    assert.deepEqual(await findReview(), {
+      id: reviewId.toHexString(), reviewer: "Temporary member", product: paid.product.name,
+      rating: 4, comment: "Clear instructions",
+    });
+    await collections.reviews.updateOne(review, { $set: { status: "Deleted", deletedAt: new Date() } });
+    assert.equal(await findReview(), undefined);
+    await collections.reviews.updateOne(review, { $set: { status: "Visible" }, $unset: { deletedAt: "" } });
     await request("/home?creatorPage=0", "GET", null, undefined, 400);
     const expanded = await request("/home?creatorPage=1", "GET");
     assert.ok(expanded.data.creators.some(row => row.id === seller.id.toHexString()));
@@ -218,6 +238,7 @@ await runCommand(async ({ db, collections }) => {
     assert.deepEqual(race.map(r => r.status).sort(), [200, 409]);
     const next = await products.findOne(filter);
     assert.equal(next.status, "Pending");
+    assert.equal(await findReview(), undefined);
     assert.equal(next.revision, 5);
     assert.equal(next.totalSales, 1);
     assert.equal(next.publishedAt, undefined);
@@ -254,6 +275,7 @@ await runCommand(async ({ db, collections }) => {
     console.log("Verified re-review, competing edits, archive, deletion and preserved purchased versions.");
   } finally {
     server.close();
+    await collections.reviews.deleteOne({ _id: reviewId, orderId });
     await collections.orders.deleteOne({ _id: orderId, "payment.tranId": orderId.toHexString() });
     for (const user of await users.find({ email: { $in: emails } }).toArray()) {
       await products.deleteMany({ sellerId: user._id });

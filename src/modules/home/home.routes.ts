@@ -41,6 +41,40 @@ homeRoutes.get("/", async (request, response) => {
     { $project: { _id: 0, id: { $toString: "$_id" }, name: 1, image: 1, productCount: 1 } },
   ]).toArray();
 
-  const [trending, creators] = await Promise.all([trendingQuery, creatorsQuery]);
-  response.json({ data: { trending, creators: creators.slice(0, limit), moreCreators: creators.length > limit } });
+  const reviewsQuery = collections.reviews.aggregate([
+    { $match: { status: "Visible", deletedAt: { $exists: false } } },
+    { $sort: { createdAt: -1, _id: -1 } },
+    // The linked order must belong to this reviewer and include this product.
+    { $lookup: {
+      from: "orders", localField: "orderId", foreignField: "_id", as: "purchase",
+      let: { reviewer: "$buyerId", product: "$productId" },
+      pipeline: [
+        { $match: { status: "Completed", "payment.status": "Paid", $expr: { $and: [
+          { $eq: ["$buyerId", "$$reviewer"] },
+          { $in: ["$$product", "$items.productId"] },
+        ] } } },
+        { $project: { _id: 1 } },
+      ],
+    } },
+    { $unwind: "$purchase" },
+    { $lookup: {
+      from: "products", localField: "productId", foreignField: "_id", as: "listing",
+      pipeline: [...listingPipeline("public", {}), { $project: { title: 1, sellerId: 1 } }],
+    } },
+    { $unwind: "$listing" },
+    { $match: { $expr: { $ne: ["$buyerId", "$listing.sellerId"] } } },
+    { $lookup: {
+      from: "users", localField: "buyerId", foreignField: "_id", as: "author",
+      pipeline: [{ $match: { status: "Active" } }, { $project: { name: 1 } }],
+    } },
+    { $unwind: "$author" },
+    { $limit: 4 },
+    { $project: {
+      _id: 0, id: { $toString: "$_id" }, reviewer: "$author.name",
+      product: "$listing.title", rating: 1, comment: 1,
+    } },
+  ]).toArray();
+
+  const [trending, creators, reviews] = await Promise.all([trendingQuery, creatorsQuery, reviewsQuery]);
+  response.json({ data: { trending, creators: creators.slice(0, limit), moreCreators: creators.length > limit, reviews } });
 });
