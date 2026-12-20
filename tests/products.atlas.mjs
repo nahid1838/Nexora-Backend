@@ -4,6 +4,7 @@ import { once } from "node:events";
 import express from "express";
 import { Long, ObjectId } from "mongodb";
 import { app } from "../src/app.ts";
+import { catalogPipeline } from "../src/modules/products/products.catalog.ts";
 import { env } from "../src/config/env.ts";
 import { runCommand } from "../src/database/command.ts";
 import { sellerProductRoutes } from "../src/modules/products/products.routes.ts";
@@ -12,6 +13,22 @@ import { checkOrigin } from "../src/middleware/checkOrigin.ts";
 
 // One harmless hello.txt archive. All uploaded objects stay in this process.
 const zip = Buffer.from("UEsDBBQAAAAIALaxk10RLPlRCwAAAAkAAAAJAAAAaGVsbG8udHh0C0ktLlFISSxJBABQSwECFAAUAAAACAC2sZNdESz5UQsAAAAJAAAACQAAAAAAAAAAAAAAAAAAAAAAaGVsbG8udHh0UEsFBgAAAAABAAEANwAAADIAAAAAAA==", "base64");
+
+async function measureCatalog(products, match, sort) {
+  const pipeline = catalogPipeline("public", match, sort, 1, 6);
+  const plan = await products.aggregate(pipeline).explain("executionStats");
+  const cursor = plan.stages?.find(stage => stage.$cursor)?.$cursor ?? plan;
+  const stats = cursor.executionStats;
+  const indexes = new Set();
+  function collectIndexes(stage) {
+    if (!stage || typeof stage !== "object") return;
+    if (stage.indexName) indexes.add(stage.indexName);
+    for (const value of Object.values(stage)) collectIndexes(value);
+  }
+  collectIndexes(cursor.queryPlanner.winningPlan);
+  console.log("Catalog", sort, [...indexes].join(", ") || "scan",
+    stats.totalKeysExamined, "keys", stats.totalDocsExamined, "docs", stats.executionTimeMillis, "ms");
+}
 
 await runCommand(async ({ db, collections }) => {
   const files = new Map();
@@ -190,17 +207,28 @@ await runCommand(async ({ db, collections }) => {
       publishedAt: new Date(index === 2 ? "2024-02-01" : "2024-01-01"),
       totalSales: index === 2 ? 2 : 5,
     }));
+    variants.push({ ...variants[0], _id: new ObjectId(), status: "Archived", archivedAt: new Date() });
     const ids = variants.map(product => product._id);
     const [firstId, secondId, thirdId] = ids.map(id => id.toHexString());
     const sorted = async sort => {
       const url = "/products" + bySeller + "&q=icons&fileType=zip&onSale=true&category=" + category.slug + "&sort=" + sort;
       const one = await request(url + "&pageSize=2", "GET");
       const two = await request(url + "&pageSize=2&page=2", "GET");
-      assert.equal(one.meta.total, one.data.length + two.data.length);
+      const beyond = await request(url + "&pageSize=2&page=3", "GET");
+      const total = sort === "best" ? 3 : 4;
+      for (const [index, response] of [one, two, beyond].entries()) {
+        assert.deepEqual(response.meta, { total, page: index + 1, pageSize: 2, totalPages: 2 });
+      }
+      assert.equal(one.data.length, 2);
+      assert.deepEqual(beyond.data, []);
       return [...one.data, ...two.data].map(item => item.id);
     };
     try {
       await products.insertMany(variants);
+      await measureCatalog(products, {}, "recent");
+      await measureCatalog(products, { searchTerms: { $all: ["icons"] } }, "recent");
+      await measureCatalog(products, { categoryId: category._id, effectivePrice: { $gte: Long.fromNumber(7000) } }, "priceAsc");
+      await measureCatalog(products, { totalSales: { $gt: 0 } }, "best");
       assert.deepEqual(await sorted("priceAsc"), [firstId, secondId, data.id, thirdId]);
       assert.deepEqual(await sorted("priceDesc"), [thirdId, data.id, secondId, firstId]);
       assert.deepEqual(await sorted("recent"), [data.id, thirdId, secondId, firstId]);

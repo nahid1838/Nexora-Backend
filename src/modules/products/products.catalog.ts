@@ -54,6 +54,17 @@ export function projection(audience: Audience, detail: boolean) {
   return { $project: fields };
 }
 
+export function catalogPipeline(audience: Audience, match: Document, sort: CatalogSort, page: number, pageSize: number) {
+  // Count and page the same visible listings after checking seller and category access.
+  return [
+    ...listingPipeline(audience, match, sort),
+    { $facet: {
+      rows: [{ $skip: (page - 1) * pageSize }, { $limit: pageSize }, projection(audience, false)],
+      count: [{ $count: "total" }],
+    } },
+  ];
+}
+
 export async function catalog(audience: Audience, query: Record<string, unknown>) {
   const { page, pageSize } = readPagination(query);
   const match: Document = audience === "admin" ? productFilters(query).filter : catalogFilters(query);
@@ -84,13 +95,8 @@ export async function catalog(audience: Audience, query: Record<string, unknown>
     if (!words.length && query.q.trim()) return paginated([], 0, { page, pageSize });
     if (words.length) match.searchTerms = { $all: words };
   }
-  const result = await collections.products.aggregate([
-    ...listingPipeline(audience, match, sort),
-    { $facet: {
-      rows: [{ $skip: (page - 1) * pageSize }, { $limit: pageSize }, projection(audience, false)],
-      count: [{ $count: "total" }],
-    } },
-  ]).next();
+  const pipeline = catalogPipeline(audience, match, sort, page, pageSize);
+  const result = await collections.products.aggregate(pipeline).next();
   return paginated(result?.rows ?? [], result?.count[0]?.total ?? 0, { page, pageSize });
 }
 
