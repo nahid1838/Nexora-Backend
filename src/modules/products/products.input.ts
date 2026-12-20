@@ -4,6 +4,7 @@ import { moneyToNumber } from "../../database/values.js";
 import { ApiError } from "../../shared/errors/ApiError.js";
 import { readPagination } from "../../shared/pagination.js";
 import { parseProductFields } from "./products.schema.js";
+import { searchWords } from "./catalog-filters.js";
 
 export function productId(value: unknown) {
   if (typeof value !== "string" || !/^[a-f0-9]{24}$/i.test(value)) {
@@ -57,8 +58,6 @@ export function productInput(input: Record<string, unknown>, current?: Product) 
 export type ProductContent = ReturnType<typeof productInput>;
 
 export function searchTerms(content: ProductContent, creator: string, category: string, type: string) {
-  const words = [content.title, creator, category, type, ...content.tags, ...(content.software ?? []),
-    content.shortDescription, content.description].join(" ").normalize("NFKC").toLowerCase();
-  const tokens = words.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
-  return [...new Set(tokens.map(token => Array.from(token).slice(0, 512).join("")))].slice(0, 2000);
+  return searchWords([content.title, creator, category, type, ...content.tags, ...(content.software ?? []),
+    content.shortDescription, content.description].join(" "));
 }

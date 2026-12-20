@@ -4,10 +4,28 @@ import { Long, ObjectId } from "mongodb";
 import { parseProductFields } from "../src/modules/products/products.schema.ts";
 import { parseProductFile } from "../src/modules/products/product-file.ts";
 import { validateProduct } from "../src/modules/products/products.service.ts";
+import { catalogFilters, searchWords } from "../src/modules/products/catalog-filters.ts";
 import { expectedRevision, productFilters, productId, productInput, searchTerms } from "../src/modules/products/products.input.ts";
 import { sellerView } from "../src/modules/products/products.read.ts";
 
 const categoryId = new ObjectId();
+test("catalog search normalizes Unicode and removes repeated terms", () => {
+  assert.deepEqual(searchWords("ＦＩＧＭＡ, figma / বাংলা ZIP"), ["figma", "বাংলা", "zip"]);
+  assert.deepEqual(searchWords("..."), []);
+});
+
+test("public filters validate price bounds, minimum ratings and ZIP files", () => {
+  const match = catalogFilters({ minPrice: "0", maxPrice: "5050", rating: "4.5", fileType: "zip" });
+  assert.equal(match.effectivePrice.$gte.toNumber(), 0);
+  assert.equal(match.effectivePrice.$lte.toNumber(), 5050);
+  assert.deepEqual(match.averageRating, { $gte: 4.5 });
+  assert.equal(match["file.type"], "zip");
+  for (const bad of [{ minPrice: "1.5" }, { minPrice: "-1" }, { maxPrice: "9007199254740992" },
+    { minPrice: "2", maxPrice: "1" }, { rating: "5.1" }, { rating: ["4", "3"] }, { fileType: "pdf" }]) {
+    assert.throws(() => catalogFilters(bad), { code: "INVALID_FILTER" });
+  }
+});
+
 const fields = {
   name: "  Icon kit ", categoryId: categoryId.toHexString(),
   shortDescription: "A small set", description: "A collection of original icons",

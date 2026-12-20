@@ -3,6 +3,7 @@ import { getDatabase } from "../../database/client.js";
 import { ApiError } from "../../shared/errors/ApiError.js";
 import { paginated, readPagination } from "../../shared/pagination.js";
 import { productFilters, productId } from "./products.input.js";
+import { catalogFilters, searchWords } from "./catalog-filters.js";
 
 type Audience = "admin" | "public";
 
@@ -55,7 +56,7 @@ export function projection(audience: Audience, detail: boolean) {
 
 export async function catalog(audience: Audience, query: Record<string, unknown>) {
   const { page, pageSize } = readPagination(query);
-  const match: Document = audience === "admin" ? productFilters(query).filter : {};
+  const match: Document = audience === "admin" ? productFilters(query).filter : catalogFilters(query);
   if (query.sellerId !== undefined) match.sellerId = productId(query.sellerId);
   if (audience === "public" && query.onSale !== undefined) {
     if (query.onSale !== "true" && query.onSale !== "false") {
@@ -79,9 +80,9 @@ export async function catalog(audience: Audience, query: Record<string, unknown>
     if (typeof query.q !== "string" || query.q.length > 120) {
       throw new ApiError(400, "INVALID_QUERY", "Use up to 120 characters.");
     }
-    const words = query.q.normalize("NFKC").toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu);
-    if (!words && query.q.trim()) return paginated([], 0, { page, pageSize });
-    if (words) match.searchTerms = { $all: words };
+    const words = searchWords(query.q);
+    if (!words.length && query.q.trim()) return paginated([], 0, { page, pageSize });
+    if (words.length) match.searchTerms = { $all: words };
   }
   const result = await collections.products.aggregate([
     ...listingPipeline(audience, match, best),

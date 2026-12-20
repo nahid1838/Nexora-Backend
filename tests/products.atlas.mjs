@@ -79,7 +79,7 @@ await runCommand(async ({ db, collections }) => {
     const root = "/seller/products";
     const fields = {
       categoryId: category._id.toHexString(), name: "Icons", description: "Original icons",
-      shortDescription: "A set", tags: "art", thumbnail: "https://i.ibb.co/test/image.png",
+      shortDescription: "A set", tags: "art", software: "Figma", thumbnail: "https://i.ibb.co/test/image.png",
       previews: "https://i.ibb.co/test/image.webp", regular: "9500", discountPrice: "8500",
     };
     await request(root, "GET", null, undefined, 401);
@@ -166,6 +166,17 @@ await runCommand(async ({ db, collections }) => {
     assert.equal((await publicList()).meta.total, 1);
     const search = async query => (await request("/products" + bySeller + "&" + query, "GET")).meta.total;
     assert.equal(await search("q=ICONS+design&category=" + category.slug), 1);
+    const combined = "q=icons+design+figma+studio+detailed+set+zip&minPrice=8500&maxPrice=8500&fileType=zip&category=" + category.slug;
+    assert.equal(await search(combined), 1);
+    assert.equal(await search("minPrice=8501"), 0);
+    assert.equal(await search("maxPrice=8499"), 0);
+    assert.equal(await search(combined + "&rating=1"), 0);
+    await products.updateOne(filter, { $set: { ratingCount: 2, averageRating: 4.5 } });
+    assert.equal(await search(combined + "&rating=4.5"), 1);
+    assert.equal(await search(combined + "&rating=5"), 0);
+    await products.updateOne(filter, { $set: { ratingCount: 0 }, $unset: { averageRating: "" } });
+    await request("/products?minPrice=100&maxPrice=99", "GET", null, undefined, 400);
+    await request("/products?fileType=pdf", "GET", null, undefined, 400);
     assert.equal(await search("q=icons+unrelated"), 0);
     assert.equal(await search("category=missing-category"), 0);
     assert.equal(await search("sort=best"), 0);
