@@ -3,6 +3,7 @@ import { verifyToken } from "../../middleware/verifyToken.js";
 import { verifyAdmin } from "../../middleware/requireRole.js";
 import { profileSchema, roleSchema, statusSchema, validate } from "./users.schema.js";
 import { changeAccess, updateProfile } from "./users.service.js";
+import { listUsers, userDetail } from "./users.read.js";
 
 export const userRoutes = Router();
 
@@ -13,6 +14,16 @@ userRoutes.get("/me", verifyToken, (_request, response) => {
 userRoutes.patch("/me", verifyToken, async (request, response) => {
   const edit = validate(profileSchema, request.body);
   response.json({ data: await updateProfile(response.locals.identity, edit) });
+});
+
+userRoutes.get("/admin/users", verifyToken, verifyAdmin, async (request, response) => {
+  response.set("Cache-Control", "private, no-store");
+  response.json(await listUsers(request.query));
+});
+
+userRoutes.get("/admin/users/:id", verifyToken, verifyAdmin, async (request, response) => {
+  response.set("Cache-Control", "private, no-store");
+  response.json({ data: await userDetail(request.params.id) });
 });
 
 userRoutes.patch("/admin/users/:id/role", verifyToken, verifyAdmin, async (request, response) => {

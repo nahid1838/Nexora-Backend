@@ -56,6 +56,20 @@ await runCommand(async ({ db, collections }) => {
     const b = await fixture(true);
     const buyer = await fixture(false);
     const adminPath = "/admin/users/" + buyer.id;
+    await request("/admin/users", "GET", undefined, {}, 401);
+    await request("/admin/users", "GET", undefined, buyer, 403);
+    await request(adminPath, "GET", undefined, buyer, 403);
+    await request("/admin/users/bad", "GET", undefined, a, 400);
+    await request("/admin/users/" + new ObjectId(), "GET", undefined, a, 404);
+    const search = "/admin/users?role=Buyer&status=Active&pageSize=1&q=" + encodeURIComponent(buyer.credentials.email);
+    const list = (await request(search, "GET", undefined, a)).body;
+    assert.deepEqual(list.meta, { page: 1, pageSize: 1, total: 1, totalPages: 1 });
+    assert.deepEqual(Object.keys(list.data[0]).sort(), ["createdAt", "email", "id", "name", "role", "status"]);
+    assert.equal(list.data[0].id, buyer.id.toHexString());
+    const detail = (await request(adminPath, "GET", undefined, a)).body.data;
+    assert.equal(detail.sellerEligible, false);
+    assert.equal(detail.id, list.data[0].id);
+    assert.equal(detail.cartProductIds, undefined);
     await request("/me", "PATCH", { role: "Admin" }, buyer, 422);
     await request("/me", "PATCH", { userId: a.id.toHexString(), name: "Wrong" }, buyer, 422);
     await request("/me", "PATCH", { name: "Updated", bio: "Test" }, buyer);
@@ -79,6 +93,7 @@ await runCommand(async ({ db, collections }) => {
     });
     await users.updateOne({ _id: buyer.id }, { $set: { store: { name: "Fixture", description: "Test" } } });
     await request(adminPath + "/role", "PATCH", { role: "Seller" }, a);
+    assert.equal((await request(adminPath, "GET", undefined, a)).body.data.sellerEligible, true);
     await request("/me", "GET", undefined, restored, 401);
     const seller = await login(buyer);
     assert.equal((await request("/me", "GET", undefined, seller)).body.data.role, "Seller");
