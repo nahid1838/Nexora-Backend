@@ -300,6 +300,8 @@ await runCommand(async ({ db, collections }) => {
     await request(receiptPath, "GET", seller, undefined, 403);
     const receipt = (await request(receiptPath, "GET", buyer)).data;
     assert.deepEqual(receipt, {
+      createdAt: snapshot.createdAt.toISOString(),
+      transaction: { reference: snapshot.payment.tranId, gateway: "Stripe", subtotal: 9500, discount: 1000 },
       orderId: prepared.orderId, status: "Pending", paymentStatus: "Pending", paidAt: null,
       canResume: false, total: 8500, items: [{ title: visible.name, productId: data.id, amount: 8500 }],
     });

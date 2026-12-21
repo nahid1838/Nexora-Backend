@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { Long, ObjectId } from "mongodb";
 
-export async function verifyBuyerActivity({ orders, reviews }, buyer, other, summary) {
+export async function verifyBuyerActivity({ orders, reviews }, buyer, other, summary, request) {
   const empty = { purchaseCount: 0, totalSpent: 0, downloadableItems: 0, reviewCount: 0, purchases: [], downloads: [] };
   assert.deepEqual((await summary(buyer)).activity, empty);
   const money = Long.fromNumber;
@@ -47,6 +47,26 @@ export async function verifyBuyerActivity({ orders, reviews }, buyer, other, sum
     assert.deepEqual(Object.keys(activity.downloads[0]).sort(), ["accessedAt", "orderId", "productId", "title"]);
     assert.deepEqual(Object.keys(activity.purchases[0]).sort(), ["itemCount", "orderId", "paidAt", "title", "total"]);
     assert.deepEqual((await summary(other)).activity, empty);
+    const page = async (number, actor = buyer) =>
+      (await request("/orders?pageSize=5&page=" + number, "GET", undefined, actor)).body;
+    const first = await page(1);
+    const second = await page(2);
+    assert.deepEqual(first.meta, { page: 1, pageSize: 5, total: 6, totalPages: 2 });
+    assert.equal(first.data.length, 5);
+    assert.equal(first.data[0].paymentStatus, "Pending");
+    assert.deepEqual([...first.data, ...second.data].map(row => row.orderId), fixtures.map(row => String(row._id)).reverse());
+    assert.equal(second.data[0].items.length, 2);
+    assert.deepEqual((await page(3)).data, []);
+    assert.equal((await page(1, other)).meta.total, 0);
+    const path = "/orders/" + fixtures[0]._id;
+    await request(path, "GET", undefined, other, 404);
+    const detail = (await request(path, "GET", undefined, buyer)).body.data;
+    assert.deepEqual(detail.transaction, { reference: String(fixtures[0]._id), gateway: "Stripe", subtotal: 2010, discount: 0 });
+    assert.doesNotMatch(JSON.stringify([first, detail]), /hidden-key|checkoutSessionId|paymentIntentId|buyerEmail|commission|sellerId|idempotencyKey/);
+    for (const query of ["page=0", "pageSize=51", "buyerId=" + buyer.id]) {
+      await request("/orders?" + query, "GET", undefined, other, 400);
+    }
+    console.log("Verified purchase pagination, stable dates, owner-only transactions and private fields.");
     console.log("Verified Buyer totals, private activity, paid-only counts and independent four-row histories.");
   } finally {
     await reviews.deleteMany({ buyerId: buyer.id, _id: { $in: feedback.map(item => item._id) } });

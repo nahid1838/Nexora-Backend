@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
-import { moneyToNumber, objectId } from "../../database/values.js";
+import { objectId } from "../../database/values.js";
+import { listPurchases, purchaseDetails } from "./purchases.js";
 import { getDatabase } from "../../database/client.js";
 import { verifyBuyer } from "../../middleware/requireRole.js";
 import { verifyToken } from "../../middleware/verifyToken.js";
@@ -26,30 +27,8 @@ export const paymentRoutes = Router();
 export const orderRoutes = Router();
 
 orderRoutes.get("/:id/downloads/:productId", verifyToken, verifyBuyer, downloadOrderItem);
-
-orderRoutes.get("/:id", verifyToken, verifyBuyer, async (request, response) => {
-  response.set("Cache-Control", "private, no-store");
-  const missing = new ApiError(404, "NOT_FOUND", "Order not found.");
-  const id = request.params.id;
-  if (typeof id !== "string" || !/^[a-f0-9]{24}$/.test(id)) throw missing;
-  const { collections } = await getDatabase();
-  const order = await collections.orders.findOne({
-    _id: objectId(id), buyerId: response.locals.identity.userId,
-  }, { projection: {
-    status: 1, "payment.status": 1, "payment.validationStatus": 1, paidAt: 1, total: 1,
-    "items.title": 1, "items.paidAmount": 1, "items.productId": 1,
-  } });
-  if (!order) throw missing;
-  // Explicit allowlist keeps provider data, file keys and seller accounting private.
-  response.json({ data: {
-    orderId: id, status: order.status, paymentStatus: order.payment.status,
-    canResume: order.status === "Pending" && order.payment.validationStatus === "open",
-    paidAt: order.paidAt ?? null, total: moneyToNumber(order.total),
-    items: order.items.map(item => ({
-      productId: item.productId.toHexString(), title: item.title, amount: moneyToNumber(item.paidAmount),
-    })),
-  } });
-});
+orderRoutes.get("/", verifyToken, verifyBuyer, listPurchases);
+orderRoutes.get("/:id", verifyToken, verifyBuyer, purchaseDetails);
 
 // Retrieve the original open Session only. Never create a new order from a return page.
 orderRoutes.post("/:id/resume", verifyToken, verifyBuyer, async (request, response) => {

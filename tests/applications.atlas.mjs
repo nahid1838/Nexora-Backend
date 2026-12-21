@@ -71,7 +71,9 @@ await runCommand(async ({ db, collections }) => {
     assert.deepEqual(Object.keys(profile).sort(), [
       "activity", "applicationStatus", "bio", "email", "emailVerified", "image", "joinedAt", "name", "phone",
     ]);
-    await verifyBuyerActivity(collections, buyer, other, summary);
+    await request("/orders", "GET", undefined, {}, 401);
+    await request("/orders", "GET", undefined, admin, 403);
+    await verifyBuyerActivity(collections, buyer, other, summary, request);
     await submit({}, 401);
     await submit(admin, 403);
     await request("/applications/me", "GET", undefined, admin, 403);
