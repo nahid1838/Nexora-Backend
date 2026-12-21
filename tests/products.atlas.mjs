@@ -146,6 +146,15 @@ await runCommand(async ({ db, collections }) => {
     const filter = { _id: new ObjectId(data.id), sellerId: seller.id };
     const original = await products.findOne(filter);
     const cartPath = "/cart/" + data.id;
+    const quote = (body, expected = 200, actor = buyer) => request("/checkout/quote", "POST", actor, body, expected);
+    const direct = { productIds: [data.id] };
+    await quote(direct, 401, null);
+    await quote(direct, 403, seller);
+    await quote(direct, 403, admin);
+    await quote(direct, 409);
+    await quote({ ...direct, total: 1 }, 422);
+    await quote({ productIds: [data.id, data.id] }, 422);
+    await quote({ fromCart: true }, 409);
     const cart = async () => (await request("/cart", "GET", buyer)).data;
     await request("/cart", "GET", null, undefined, 401);
     await request(cartPath, "PUT", seller, undefined, 403);
@@ -255,6 +264,12 @@ await runCommand(async ({ db, collections }) => {
     assert.equal(items[0].status, "available");
     assert.equal(items[0].product.effectivePrice, 8500);
     assert.equal(items[0].product.file, undefined);
+    const current = (await quote({ fromCart: true })).data;
+    assert.deepEqual([current.subtotal, current.discount, current.total], [9500, 1000, 8500]);
+    assert.equal(current.lines[0].file, undefined);
+    assert.equal((await quote(direct)).data.fingerprint, current.fingerprint);
+    await quote({ fromCart: true, fingerprint: current.fingerprint });
+    await quote({ ...direct, fingerprint: "0".repeat(64) }, 409);
     await request(cartPath, "DELETE", buyer, undefined, 204);
     await request(cartPath, "DELETE", buyer, undefined, 204);
     assert.deepEqual(await cart(), []);
@@ -374,6 +389,9 @@ await runCommand(async ({ db, collections }) => {
     });
     const paid = await highlights();
     assert.equal((await cart())[0].status, "owned");
+    await quote(direct, 409);
+    await quote({ fromCart: true }, 409);
+    console.log("Verified protected checkout quotes, correct discounts, stale quotes and license checks.");
     await request(cartPath, "PUT", buyer, undefined, 409);
     await request(cartPath, "DELETE", buyer, undefined, 204);
     console.log("Verified cart access, concurrent adds, current pricing, removal and owned licenses.");

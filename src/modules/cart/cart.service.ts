@@ -8,11 +8,14 @@ import { checkSession, type Identity } from "../users/users.service.js";
 const denied = () => new ApiError(403, "FORBIDDEN", "An active Buyer account is required.");
 
 // Use the same approval, category and active Seller checks as Explore.
-async function cartItems(buyerId: ObjectId, ids: ObjectId[], session?: ClientSession) {
+export async function cartItems(buyerId: ObjectId, ids: ObjectId[], session?: ClientSession) {
   if (!ids.length) return [];
   const { collections } = await getDatabase();
   const options = session ? { session } : {};
-  const listings = await collections.products.aggregate<{ id: string }>([
+  const listings = await collections.products.aggregate<{
+    id: string; name: string; sellerId: string; seller: string; thumbnail: string;
+    regular: number; effectivePrice: number; updatedAt: Date;
+  }>([
     ...listingPipeline("public", { _id: { $in: ids }, sellerId: { $ne: buyerId } }),
     projection("public", false),
   ], options).toArray();
