@@ -57,7 +57,9 @@ export function productInput(input: Record<string, unknown>, current?: Product) 
 
 export type ProductContent = ReturnType<typeof productInput>;
 
-export function searchTerms(content: ProductContent, creator: string, category: string, type: string) {
+type SearchContent = Pick<Product, "title" | "tags" | "software" | "shortDescription" | "description">;
+
+export function searchTerms(content: SearchContent, creator: string, category: string, type: string) {
   return searchWords([content.title, creator, category, type, ...content.tags, ...(content.software ?? []),
     content.shortDescription, content.description].join(" "));
 }

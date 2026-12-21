@@ -3,7 +3,8 @@ import { getDatabase } from "../../database/client.js";
 import { inTransaction } from "../../database/transactions.js";
 import { objectId } from "../../database/values.js";
 import { ApiError } from "../../shared/errors/ApiError.js";
-import type { AccessEdit, ProfileEdit } from "./users.schema.js";
+import type { AccessEdit, ProfileEdit, SellerProfileEdit } from "./users.schema.js";
+import { searchTerms } from "../products/products.input.js";
 
 type Database = Awaited<ReturnType<typeof getDatabase>>;
 export interface Identity {
@@ -22,7 +23,34 @@ export async function checkSession(db: Database["db"], actor: Identity, session:
   if (!found) throw new ApiError(401, "UNAUTHORIZED", "Sign in again.");
 }
 
-export async function updateProfile(actor: Identity, edit: ProfileEdit) {
+const sellerFields = { name: 1, image: 1, phone: 1, bio: 1, role: 1, email: 1, store: 1 };
+
+export async function sellerProfile(userId: ObjectId) {
+  const { collections } = await getDatabase();
+  const user = await collections.users.findOne(
+    { _id: userId, role: "Seller", status: "Active" }, { projection: sellerFields },
+  );
+  if (!user?.store) throw denied();
+  const { _id, ...profile } = user;
+  return { ...profile, id: _id.toHexString() };
+}
+
+// Product search stores the creator name as tokens. Refresh them in the same transaction.
+async function refreshStoreSearch(collections: Database["collections"], sellerId: ObjectId, name: string, session: ClientSession) {
+  const products = await collections.products.find({ sellerId, deletedAt: { $exists: false } }, { session }).toArray();
+  if (!products.length) return;
+  const categories = await collections.categories.find(
+    { _id: { $in: products.map(product => product.categoryId) } }, { session, projection: { name: 1 } },
+  ).toArray();
+  const names = new Map(categories.map(category => [category._id.toHexString(), category.name]));
+  await collections.products.bulkWrite(products.map(product => {
+    const category = names.get(product.categoryId.toHexString()) ?? "";
+    const terms = searchTerms(product, name, category, product.file.type);
+    return { updateOne: { filter: { _id: product._id, sellerId }, update: { $set: { searchTerms: terms } } } };
+  }), { session });
+}
+
+export async function updateProfile(actor: Identity, edit: ProfileEdit | SellerProfileEdit) {
   const { db, client, collections } = await getDatabase();
   return inTransaction(client, async session => {
     await checkSession(db, actor, session);
@@ -32,6 +60,20 @@ export async function updateProfile(actor: Identity, edit: ProfileEdit) {
       const value = edit[field];
       if (value === null) remove[field] = "";
       else if (value !== undefined) changes[field] = value;
+    }
+    if ("store" in edit) {
+      const filter = { _id: actor.userId, role: "Seller", status: "Active" } as const;
+      const previous = await collections.users.findOne(filter, { session, projection: { "store.name": 1 } });
+      if (!previous?.store) throw denied();
+      const saved = await collections.users.findOneAndUpdate(filter, {
+        $set: { ...changes, store: edit.store }, $unset: remove,
+      }, { session, returnDocument: "after", projection: sellerFields });
+      if (!saved) throw denied();
+      if (previous.store.name !== edit.store.name) {
+        await refreshStoreSearch(collections, actor.userId, edit.store.name, session);
+      }
+      const { _id, ...profile } = saved;
+      return { ...profile, id: _id.toHexString() };
     }
     // The only possible owner is the verified user. Never upsert or replace an identity.
     const user = await collections.users.findOneAndUpdate(

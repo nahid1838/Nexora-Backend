@@ -1,11 +1,20 @@
 import { Router } from "express";
 import { verifyToken } from "../../middleware/verifyToken.js";
-import { verifyAdmin } from "../../middleware/requireRole.js";
-import { profileSchema, roleSchema, statusSchema, validate } from "./users.schema.js";
-import { changeAccess, updateProfile } from "./users.service.js";
+import { verifyAdmin, verifySeller } from "../../middleware/requireRole.js";
+import { profileSchema, roleSchema, sellerProfileSchema, statusSchema, validate } from "./users.schema.js";
+import { changeAccess, sellerProfile, updateProfile } from "./users.service.js";
 import { listUsers, userDetail } from "./users.read.js";
 
 export const userRoutes = Router();
+
+userRoutes.get("/me/seller", verifyToken, verifySeller, async (_request, response) => {
+  response.json({ data: await sellerProfile(response.locals.identity.userId) });
+});
+
+userRoutes.patch("/me/seller", verifyToken, verifySeller, async (request, response) => {
+  const edit = validate(sellerProfileSchema, request.body);
+  response.json({ data: await updateProfile(response.locals.identity, edit) });
+});
 
 userRoutes.get("/me", verifyToken, (_request, response) => {
   response.json({ data: response.locals.member });

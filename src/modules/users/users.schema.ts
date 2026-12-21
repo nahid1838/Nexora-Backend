@@ -7,12 +7,21 @@ const image = z.string().trim().max(2048).regex(/^https:\/\/\S+$/).refine(value 
   return !url.username && !url.password;
 });
 
-export const profileSchema = z.strictObject({
+const profileFields = z.strictObject({
   name: z.string().trim().min(1).max(100).optional(),
   image: image.optional(),
   phone: z.string().trim().regex(/^\+?[0-9][0-9 ()-]{5,18}[0-9]$/).nullable().optional(),
   bio: z.string().trim().min(1).max(500).nullable().optional(),
-}).refine(data => Object.keys(data).length > 0);
+});
+
+export const profileSchema = profileFields.refine(data => Object.keys(data).length > 0);
+export const sellerProfileSchema = profileFields.extend({
+  store: z.strictObject({
+    name: z.string().trim().min(1).max(80),
+    description: z.string().trim().min(1).max(1500),
+  }),
+});
+export type SellerProfileEdit = z.infer<typeof sellerProfileSchema>;
 
 export const roleSchema = z.strictObject({ role: z.enum(["Buyer", "Seller", "Admin"]) });
 export const statusSchema = z.strictObject({ status: z.enum(["Active", "Blocked"]) });

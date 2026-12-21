@@ -161,6 +161,35 @@ await runCommand(async ({ db, collections }) => {
     const bySeller = "?sellerId=" + seller.id.toHexString();
     const publicList = () => request("/products" + bySeller, "GET");
     const storePath = "/creators/" + seller.id.toHexString();
+    const profilePath = "/me/seller";
+    const storeEdit = { name: "Pixelhouse", description: "Design templates" };
+    await request(profilePath, "GET", null, undefined, 401);
+    await request(profilePath, "GET", buyer, undefined, 403);
+    await request(profilePath, "PATCH", admin, { store: storeEdit }, 403);
+    for (const extra of [{ role: "Admin" }, { id: other.id }, { email: "other@example.invalid" }, { phone: "bad" }]) {
+      await request(profilePath, "PATCH", seller, { store: storeEdit, ...extra }, 422);
+    }
+    const initial = (await request(profilePath, "GET", seller)).data;
+    const saved = (await request(profilePath, "PATCH", seller, {
+      name: "Seller One", phone: "+8801234567890", bio: "Designer", store: storeEdit,
+    })).data;
+    assert.equal(saved.email, initial.email);
+    assert.equal(saved.phone, "+8801234567890");
+    assert.equal(saved.bio, "Designer");
+    assert.equal((await request(profilePath, "GET", other)).data.store.name, "Test studio");
+    const publicStore = (await request(storePath, "GET")).data;
+    assert.equal(publicStore.name, storeEdit.name);
+    assert.equal(publicStore.phone, undefined);
+    assert.equal(publicStore.email, undefined);
+    assert.equal(publicStore.bio, undefined);
+    const renamed = await products.findOne(filter);
+    assert.ok(renamed.searchTerms.includes("pixelhouse") && !renamed.searchTerms.includes("studio"));
+    const cleared = (await request(profilePath, "PATCH", seller, {
+      name: initial.name, store: initial.store, phone: null, bio: null,
+    })).data;
+    assert.equal(cleared.phone, undefined);
+    assert.equal(cleared.bio, undefined);
+    console.log("Verified Seller profile ownership, store search, contact privacy and clearing optional fields.");
     await request("/creators/invalid", "GET", null, undefined, 404);
     await request("/creators/" + buyer.id, "GET", null, undefined, 404);
     await request("/creators/" + admin.id, "GET", null, undefined, 404);
