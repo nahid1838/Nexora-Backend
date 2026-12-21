@@ -88,24 +88,25 @@ export interface OrderItem {
   lastAccessedAt?: Date;
 }
 
-export interface Payment {
-  gateway: "SSLCommerz";
+interface PaymentDetails {
   tranId: string;
   status: "Pending" | "Paid" | "Failed" | "Cancelled" | "Review";
-  valId?: string;
-  bankReference?: string;
   validatedAt?: Date;
   validatedAmount?: Long;
   validatedCurrency?: "BDT";
   validationStatus?: string;
-  risk?: string;
   lastCheckedAt?: Date;
 }
+
+export type Payment = PaymentDetails & (
+  | { gateway: "SSLCommerz"; valId?: string; bankReference?: string; risk?: string }
+  | { gateway: "Stripe"; checkoutSessionId?: string; paymentIntentId?: string; processedEventIds?: string[] }
+);
 
 export interface Order extends BaseRecord {
   buyerId: ObjectId;
   buyerEmailSnapshot: string;
-  items: OrderItem[];
+  readonly items: OrderItem[];
   subtotal: Long;
   discount: Long;
   total: Long;

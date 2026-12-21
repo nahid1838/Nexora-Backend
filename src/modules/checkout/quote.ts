@@ -1,6 +1,16 @@
 import { createHash } from "node:crypto";
 import { ApiError } from "../../shared/errors/ApiError.js";
 
+export function quoteItems(buyerId: string, items: { status: string; product: Listing | null }[], previous?: string) {
+  const products = items.map(item => {
+    if (item.status === "owned") throw new ApiError(409, "OWNED", "You already own a selected product.");
+    if (!item.product) throw new ApiError(409, "UNAVAILABLE", "A selected product is no longer available.");
+    return item.product;
+  });
+  if (!products.length) throw new ApiError(409, "EMPTY_CART", "Your cart is empty.");
+  return calculateQuote(buyerId, products, previous);
+}
+
 type Listing = {
   id: string; sellerId: string; seller: string; name: string; thumbnail: string;
   regular: number; effectivePrice: number; updatedAt: Date;

@@ -23,6 +23,12 @@ Browser requests go through the Next.js /api rewrite. Requests with an Origin he
 
 Use the ignored .env in this folder. Set MONGODB_DB_NAME to nexora_dev or nexora_test and NODE_ENV to development or test. Put the private Atlas Node.js Drivers URI in MONGODB_URI. Use a dedicated database user, percent-encode credentials, keep TLS enabled and allow only the required network addresses. Never post this file or use a production database for the checks.
 
+### Existing order collections from before Step 13.04
+
+Run `npm run db:orders` on an existing development or test database before the general setup or verification scripts. It checks the previous or current order validator, adds missing order indexes and verifies the updated validator. It preserves existing documents and legacy payment constraints. Fresh databases use `npm run db:setup` directly.
+
+The internal `preparePendingOrder` service is reserved for payment initiation. Quote confirmation still performs no writes. Stripe API calls and payment settlement are deferred.
+
 1. Run `npm run db:setup` on the isolated database. This installs the six validators and missing indexes and inserts missing categories by slug. Inspect schema or index conflicts before retrying. The script never drops existing definitions.
 2. Run `npm run db:verify`. It expects the six marketplace collections and permits the four approved auth collections. It repeats the seed, writes temporary fixtures, checks transactions and reports query plans. Cleanup targets generated IDs only. An interrupted process can leave fixtures behind.
 3. Start the API. GET /api/health/ready pings MongoDB. GET /api/categories lists active categories with approved product counts. GET /api/health stays independent. Neither startup nor ordinary requests perform setup.

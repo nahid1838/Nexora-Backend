@@ -5,7 +5,7 @@ import { verifyBuyer } from "../../middleware/requireRole.js";
 import { verifyToken } from "../../middleware/verifyToken.js";
 import { ApiError } from "../../shared/errors/ApiError.js";
 import { cartItems, readCart } from "../cart/cart.service.js";
-import { calculateQuote } from "./quote.js";
+import { quoteItems } from "./quote.js";
 
 const fingerprint = z.string().regex(/^[a-f0-9]{64}$/).optional();
 const selection = z.union([
@@ -26,12 +26,6 @@ checkoutRoutes.post("/quote", verifyToken, verifyBuyer, async (request, response
   const items = "fromCart" in input.data
     ? await readCart(buyerId)
     : await cartItems(buyerId, input.data.productIds.map(objectId));
-  const products = items.map(item => {
-    if (item.status === "owned") throw new ApiError(409, "OWNED", "You already own a selected product.");
-    if (!item.product) throw new ApiError(409, "UNAVAILABLE", "A selected product is no longer available.");
-    return item.product;
-  });
-  if (!products.length) throw new ApiError(409, "EMPTY_CART", "Your cart is empty.");
-  const data = calculateQuote(buyerId.toHexString(), products, input.data.fingerprint);
+  const data = quoteItems(buyerId.toHexString(), items, input.data.fingerprint);
   response.json({ data });
 });

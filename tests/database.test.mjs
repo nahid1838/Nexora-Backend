@@ -52,9 +52,9 @@ test("ObjectId, UTC dates and poisha survive native BSON serialization", () => {
   assert.throws(() => objectId("bad"));
 });
 
-test("six strict base shapes, 27 planned indexes and compatible adapter email reuse", () => {
+test("six strict base shapes, 29 planned indexes and compatible adapter email reuse", () => {
   assert.deepEqual(names, ["users", "categories", "products", "sellerApplications", "orders", "reviews"]);
-  assert.equal(Object.values(indexes).flat().length, 27);
+  assert.equal(Object.values(indexes).flat().length, 29);
   for (const name of names) {
     const validator = validators[name];
     assert.equal(validator.$jsonSchema.properties._id.bsonType, "objectId");
@@ -85,7 +85,7 @@ test("setup reruns without additional writes and refuses changed validation", as
   await prepareCollections(fake);
   await prepareCollections(fake, true);
   assert.equal(inventory.length, 6);
-  assert.equal([...keys.values()].flat().length, 27);
+  assert.equal([...keys.values()].flat().length, 29);
   inventory[0].options.validationAction = "warn";
   await assert.rejects(prepareCollections(fake), /validation/);
 });

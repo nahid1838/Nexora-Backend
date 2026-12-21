@@ -108,6 +108,42 @@ function order() {
 }
 
 async function checkOrders(c) {
+  function stripeOrder() {
+    const pending = order();
+    pending.payment.gateway = "Stripe";
+    return pending;
+  }
+  await c.orders.insertMany([stripeOrder(), stripeOrder()]);
+  const stripe = stripeOrder();
+  Object.assign(stripe.payment, {
+    checkoutSessionId: "cs_test_" + stripe.idempotencyKey,
+    paymentIntentId: "pi_" + stripe.idempotencyKey,
+    processedEventIds: ["evt_" + stripe.idempotencyKey],
+  });
+  await c.orders.insertOne(stripe);
+  for (const field of ["checkoutSessionId", "paymentIntentId"]) {
+    const repeated = stripeOrder();
+    repeated.payment[field] = stripe.payment[field];
+    await assert.rejects(c.orders.insertOne(repeated), duplicate);
+    for (const bad of [null, "", " ", [], "invalid"]) {
+      const item = stripeOrder();
+      item.payment[field] = bad;
+      await assert.rejects(c.orders.insertOne(item), invalid);
+    }
+  }
+  const mixed = stripeOrder();
+  mixed.payment.valId = token;
+  await assert.rejects(c.orders.insertOne(mixed), invalid);
+  const result = { status: "Completed", paidAt: now, "payment.status": "Paid",
+    "payment.validationStatus": "succeeded", "payment.validatedCurrency": "BDT",
+    "payment.validatedAt": now, "payment.validatedAmount": stripe.total };
+  const filter = { _id: stripe._id };
+  await assert.rejects(c.orders.updateOne(filter, { $set: { ...result, "payment.validatedAmount": poisha(1) } }), invalid);
+  await assert.rejects(c.orders.updateOne(filter, { $set: result, $unset: { "payment.paymentIntentId": "" } }), invalid);
+  assert.equal((await c.orders.updateOne(filter, { $set: result })).modifiedCount, 1);
+  await c.orders.deleteOne(filter);
+  console.log("Stripe optional IDs, unique indexes and settlement constraints passed.");
+
   const first = order();
   await c.orders.insertMany([first, order()]);
   await assert.rejects(c.orders.insertOne({ ...order(), payment: first.payment }), duplicate);

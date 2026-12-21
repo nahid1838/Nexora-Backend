@@ -4,6 +4,7 @@ import { once } from "node:events";
 import express from "express";
 import { Long, ObjectId } from "mongodb";
 import { app } from "../src/app.ts";
+import { preparePendingOrder } from "../src/modules/checkout/pending-order.ts";
 import { catalogPipeline } from "../src/modules/products/products.catalog.ts";
 import { env } from "../src/config/env.ts";
 import { runCommand } from "../src/database/command.ts";
@@ -45,6 +46,7 @@ await runCommand(async ({ db, collections }) => {
   const base = "http://127.0.0.1:" + server.address().port + "/api";
   const emails = [];
   const orderId = new ObjectId();
+  const pendingKey = new ObjectId().toHexString();
   const reviewId = new ObjectId();
   const { users, products, categories } = collections;
 
@@ -270,6 +272,28 @@ await runCommand(async ({ db, collections }) => {
     assert.equal((await quote(direct)).data.fingerprint, current.fingerprint);
     await quote({ fromCart: true, fingerprint: current.fingerprint });
     await quote({ ...direct, fingerprint: "0".repeat(64) }, 409);
+    const loginSession = await db.collection("session").findOne({ userId: buyer.id, expiresAt: { $gt: new Date() } });
+    const actor = { userId: buyer.id, sessionId: loginSession._id };
+    const confirmation = { fromCart: true, fingerprint: current.fingerprint, idempotencyKey: pendingKey };
+    await assert.rejects(preparePendingOrder(actor, { ...confirmation, fingerprint: "0".repeat(64) }), { code: "QUOTE_CHANGED" });
+    await assert.rejects(preparePendingOrder({ ...actor, sessionId: new ObjectId() }, confirmation), { code: "UNAUTHORIZED" });
+    const prepared = await preparePendingOrder(actor, confirmation);
+    assert.deepEqual(Object.keys(prepared).sort(), ["orderId", "status"]);
+    const pendingFilter = { _id: new ObjectId(prepared.orderId), buyerId: buyer.id };
+    const snapshot = await collections.orders.findOne(pendingFilter);
+    assert.equal(snapshot.payment.gateway, "Stripe");
+    assert.equal(snapshot.status, "Pending");
+    assert.equal(snapshot.payment.status, "Pending");
+    assert.equal(snapshot.payment.checkoutSessionId, undefined);
+    assert.equal(snapshot.paidAt, undefined);
+    assert.equal(snapshot.items[0].privateKey, original.file.key);
+    assert.ok(snapshot.items[0].sellerId.equals(seller.id));
+    assert.equal(snapshot.items[0].title, visible.name);
+    assert.equal(snapshot.items[0].paidAmount.toNumber(), 8500);
+    assert.equal(snapshot.items[0].commission.toNumber(), 850);
+    assert.equal(snapshot.items[0].net.toNumber(), 7650);
+    assert.equal((await cart())[0].status, "available");
+    console.log("Verified private pending Stripe snapshots, stale quotes and expired sessions.");
     await request(cartPath, "DELETE", buyer, undefined, 204);
     await request(cartPath, "DELETE", buyer, undefined, 204);
     assert.deepEqual(await cart(), []);
@@ -430,6 +454,7 @@ await runCommand(async ({ db, collections }) => {
       request(path, "PATCH", seller, multipart({ revision: 4, name, discountPrice: "" }, true), [200, 409])));
     assert.deepEqual(race.map(r => r.status).sort(), [200, 409]);
     const next = await products.findOne(filter);
+    assert.deepEqual((await collections.orders.findOne(pendingFilter)).items, snapshot.items);
     assert.equal(next.status, "Pending");
     assert.equal(await findReview(), undefined);
     assert.equal(next.revision, 5);
@@ -478,6 +503,7 @@ await runCommand(async ({ db, collections }) => {
     server.close();
     await collections.reviews.deleteOne({ _id: reviewId, orderId });
     await collections.orders.deleteOne({ _id: orderId, "payment.tranId": orderId.toHexString() });
+    await collections.orders.deleteOne({ idempotencyKey: pendingKey, "payment.gateway": "Stripe" });
     for (const user of await users.find({ email: { $in: emails } }).toArray()) {
       await products.deleteMany({ sellerId: user._id });
       await db.collection("session").deleteMany({ userId: user._id });

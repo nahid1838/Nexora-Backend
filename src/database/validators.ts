@@ -37,12 +37,23 @@ const line = shape({
   paidAmount: price, commission: money, net: money,
 }, { lastDownloadedAt: date, lastAccessedAt: date });
 
-const payment = shape({
+const legacyPayment = shape({
   gateway: { enum: ["SSLCommerz"] }, tranId: text,
   status: { enum: ["Pending", "Paid", "Failed", "Cancelled", "Review"] },
 }, {
   valId: text, bankReference: text, validatedAt: date, validatedAmount: money,
   validatedCurrency: { enum: ["BDT"] }, validationStatus: text, risk: text, lastCheckedAt: date,
+});
+
+const stripePayment = shape({
+  gateway: { enum: ["Stripe"] }, tranId: text,
+  status: { enum: ["Pending", "Paid", "Failed", "Cancelled", "Review"] },
+}, {
+  checkoutSessionId: { ...text, pattern: "^cs_(test|live)_[A-Za-z0-9]+$" },
+  paymentIntentId: { ...text, pattern: "^pi_[A-Za-z0-9]+$" },
+  processedEventIds: { ...list({ ...text, pattern: "^evt_[A-Za-z0-9]+$" }, 100), uniqueItems: true },
+  validatedAt: date, validatedAmount: money, validatedCurrency: { enum: ["BDT"] },
+  validationStatus: text, lastCheckedAt: date,
 });
 
 // A unique multikey index only detects duplicate licenses across different orders.
@@ -120,7 +131,24 @@ export const validators: Record<CollectionName, Document> = {
     }, { ...decision, reason: description }),
     $or: [{ status: "Pending", ...undecided }, { status: { $in: ["Approved", "Rejected"] }, ...decided }],
   },
-  orders: {
+  orders: orderValidator(true),
+  reviews: {
+    ...record({
+      buyerId: id, productId: id, orderId: id, rating: { ...positive, maximum: 5 },
+      comment: description, status: { enum: ["Visible", "Deleted", "Moderated"] },
+    }, { deletedAt: date, moderatedBy: id, moderatedAt: date, moderationReason: description }),
+    $or: [
+      { status: "Visible" }, { status: "Deleted", deletedAt: { $exists: true } },
+      { status: "Moderated", moderatedBy: { $exists: true }, moderatedAt: { $exists: true },
+        moderationReason: { $exists: true } },
+    ],
+  },
+};
+
+// The migration accepts only the exact previous validator or the current one.
+export function orderValidator(includeStripe: boolean) {
+  const payment = includeStripe ? { oneOf: [legacyPayment, stripePayment] } : legacyPayment;
+  return {
     ...record({
       buyerId: id, buyerEmailSnapshot: email, items: list(line, 200, 1),
       subtotal: price, discount: money, total: price, currency: { enum: ["BDT"] },
@@ -145,17 +173,13 @@ export const validators: Record<CollectionName, Document> = {
         "payment.validatedCurrency": "BDT", "payment.validationStatus": { $in: ["VALID", "VALIDATED"] },
         "payment.risk": "0", $expr: { $eq: ["$payment.validatedAmount", "$total"] },
       },
+      ...(includeStripe ? [{
+        status: "Completed", "payment.gateway": "Stripe", "payment.status": "Paid",
+        paidAt: { $exists: true }, "payment.validatedAt": { $exists: true },
+        "payment.checkoutSessionId": { $exists: true }, "payment.paymentIntentId": { $exists: true },
+        "payment.validatedCurrency": "BDT", "payment.validationStatus": "succeeded",
+        $expr: { $eq: ["$payment.validatedAmount", "$total"] },
+      }] : []),
     ],
-  },
-  reviews: {
-    ...record({
-      buyerId: id, productId: id, orderId: id, rating: { ...positive, maximum: 5 },
-      comment: description, status: { enum: ["Visible", "Deleted", "Moderated"] },
-    }, { deletedAt: date, moderatedBy: id, moderatedAt: date, moderationReason: description }),
-    $or: [
-      { status: "Visible" }, { status: "Deleted", deletedAt: { $exists: true } },
-      { status: "Moderated", moderatedBy: { $exists: true }, moderatedAt: { $exists: true },
-        moderationReason: { $exists: true } },
-    ],
-  },
-};
+  };
+}

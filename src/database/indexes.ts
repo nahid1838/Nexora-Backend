@@ -30,6 +30,14 @@ export const indexes: Record<CollectionName, IndexDescription[]> = {
   ],
   orders: [
     { key: { "payment.tranId": 1 }, unique: true },
+    {
+      key: { "payment.checkoutSessionId": 1 }, unique: true,
+      partialFilterExpression: { "payment.checkoutSessionId": { $type: "string" } },
+    },
+    {
+      key: { "payment.paymentIntentId": 1 }, unique: true,
+      partialFilterExpression: { "payment.paymentIntentId": { $type: "string" } },
+    },
     { key: { buyerId: 1, idempotencyKey: 1 }, unique: true },
     {
       key: { "payment.valId": 1 },
