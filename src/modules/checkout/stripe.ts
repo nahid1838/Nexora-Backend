@@ -13,6 +13,8 @@ function unavailable() {
 
 export function sessionParams(order: Order, fromCart: boolean) {
   const id = order._id.toHexString();
+  // Stripe requires identical parameters when retrying a pre-13.09 attempt.
+  const result = order.idempotencyKey?.startsWith("v2:") ? env.siteOrigin + "/payment/pending?order=" + id : null;
   const [first] = order.items;
   const path = !fromCart && first && order.items.length === 1
     ? "/purchase/buy/" + first.productId.toHexString() : "/checkout";
@@ -22,8 +24,8 @@ export function sessionParams(order: Order, fromCart: boolean) {
     metadata: { orderId: id },
     payment_intent_data: { metadata: { orderId: id } },
     customer_email: order.buyerEmailSnapshot,
-    success_url: env.siteOrigin + path + "?stripe=return&order=" + id,
-    cancel_url: env.siteOrigin + path,
+    success_url: result ?? env.siteOrigin + path + "?stripe=return&order=" + id,
+    cancel_url: result ?? env.siteOrigin + path,
     line_items: order.items.map(item => ({
       quantity: 1,
       price_data: {

@@ -5,7 +5,7 @@ import { googlePurchaseReturn, purchaseReturn } from "../src/modules/auth/purcha
 test("Google purchase returns require the configured origin and exact local action", () => {
   const origin = "https://nexora.example";
   const id = "a".repeat(24);
-  for (const path of ["/purchase/buy/" + id, "/purchase/cart/" + id]) {
+  for (const path of ["/purchase/buy/" + id, "/purchase/cart/" + id, "/payment/pending?order=" + id]) {
     assert.equal(purchaseReturn(path), path);
     assert.equal(googlePurchaseReturn(origin + path, origin), path);
     assert.equal(googlePurchaseReturn(origin + ".invalid" + path, origin), null);

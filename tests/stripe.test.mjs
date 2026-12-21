@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Long, ObjectId } from "mongodb";
-import { hostedSession, startCheckout } from "../src/modules/checkout/stripe.ts";
+import { hostedSession, sessionParams, startCheckout } from "../src/modules/checkout/stripe.ts";
 
 const order = {
   _id: new ObjectId(), status: "Pending", createdAt: new Date(), total: Long.fromNumber(8500),
@@ -15,6 +15,12 @@ const session = {
   url: "https://checkout.stripe.com/c/pay/test",
 };
 const provider = sessions => ({ checkout: { sessions } });
+
+test("both Stripe returns start at the verification page for new attempts", () => {
+  const params = sessionParams({ ...order, idempotencyKey: "v2:attempt" }, true);
+  assert.equal(params.cancel_url, params.success_url);
+  assert.ok(params.success_url.endsWith("/payment/pending?order=" + id));
+});
 
 test("lost response reuses the same Stripe key and immutable amounts", async () => {
   let calls = 0;

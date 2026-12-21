@@ -47,7 +47,7 @@ await runCommand(async ({ db, collections }) => {
   const base = "http://127.0.0.1:" + server.address().port + "/api";
   const emails = [];
   const orderId = new ObjectId();
-  const pendingKey = new ObjectId().toHexString();
+  const pendingKey = "v2:" + new ObjectId().toHexString();
   const reviewId = new ObjectId();
   const { users, products, categories } = collections;
 
@@ -292,6 +292,14 @@ await runCommand(async ({ db, collections }) => {
     assert.deepEqual(Object.keys(prepared).sort(), ["orderId", "status"]);
     const pendingFilter = { _id: new ObjectId(prepared.orderId), buyerId: buyer.id };
     const snapshot = await collections.orders.findOne(pendingFilter);
+    const receiptPath = "/orders/" + prepared.orderId;
+    await request(receiptPath, "GET", null, undefined, 401);
+    await request(receiptPath, "GET", seller, undefined, 403);
+    const receipt = (await request(receiptPath, "GET", buyer)).data;
+    assert.deepEqual(receipt, {
+      orderId: prepared.orderId, status: "Pending", paymentStatus: "Pending", paidAt: null,
+      canResume: false, total: 8500, items: [{ title: visible.name, productId: data.id, amount: 8500 }],
+    });
     assert.equal(snapshot.payment.gateway, "Stripe");
     assert.equal(snapshot.status, "Pending");
     assert.equal(snapshot.payment.status, "Pending");
@@ -320,9 +328,13 @@ await runCommand(async ({ db, collections }) => {
         assert.ok((await init()).data.url === first.data.url);
         const body = { orderId: prepared.orderId };
         const outsider = await account("Buyer");
+        await request(receiptPath, "GET", outsider, undefined, 404);
         await request("/payments/reconcile", "POST", outsider, body, 404);
         await request("/payments/reconcile", "POST", buyer, { ...body, status: "Paid" }, 422);
         await request("/payments/reconcile", "POST", buyer, body, 204);
+        assert.equal((await request(receiptPath, "GET", buyer)).data.canResume, true);
+        await request(receiptPath + "/resume", "POST", outsider, {}, 404);
+        assert.ok((await request(receiptPath + "/resume", "POST", buyer, {})).data.url === first.data.url);
         assert.equal((await collections.orders.findOne(pendingFilter)).status, "Pending");
       } finally {
         const saved = await collections.orders.findOne(pendingFilter);
@@ -346,6 +358,8 @@ await runCommand(async ({ db, collections }) => {
       assert.equal((await send()).status, 204);
       const expired = await collections.orders.findOne(pendingFilter);
       assert.equal(expired.status, "Cancelled");
+      assert.equal((await request(receiptPath, "GET", buyer)).data.status, "Cancelled");
+      await request(receiptPath + "/resume", "POST", buyer, {}, 404);
       assert.equal(expired.payment.status, "Cancelled");
       assert.equal(expired.payment.processedEventIds.length, 1);
       assert.equal((await init()).data.status, "Cancelled");
@@ -471,6 +485,7 @@ await runCommand(async ({ db, collections }) => {
       },
     });
     const paid = await highlights();
+    assert.equal((await request("/orders/" + orderId, "GET", buyer)).data.paymentStatus, "Paid");
     assert.equal((await cart())[0].status, "owned");
     await quote(direct, 409);
     await quote({ fromCart: true }, 409);
