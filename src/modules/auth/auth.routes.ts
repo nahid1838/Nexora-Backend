@@ -34,7 +34,7 @@ authRoutes.use(async (request, response) => {
       init.body = JSON.stringify(credentials(request.body, path === "/sign-up/email"));
     } else if (path === "/sign-in/social") {
       if (!google || request.body.provider !== "google") throw new ApiError(400, "PROVIDER", "Google unavailable.");
-      const intent = purchaseReturn(request.body.returnTo);
+      const intent = request.body.returnTo === "/cart" ? "/cart" : purchaseReturn(request.body.returnTo);
       const destination = intent ?? (request.body.returnTo === "/become-a-seller"
         ? "/become-a-seller" : request.body.returnTo === "/checkout" ? "/checkout" : "/dashboard");
       init.body = JSON.stringify({ provider: "google", callbackURL: url + destination, errorCallbackURL: url + "/login?error=google" });
@@ -59,6 +59,7 @@ authRoutes.use(async (request, response) => {
     if (intent) return response.redirect(intent);
     if (location === url + "/dashboard") return response.redirect("/dashboard");
     if (location === url + "/checkout") return response.redirect("/checkout");
+    if (location === url + "/cart") return response.redirect("/cart");
     if (location === url + "/become-a-seller") return response.redirect("/become-a-seller#application");
     return response.redirect("/login?error=google");
   }
