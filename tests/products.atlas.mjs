@@ -93,6 +93,17 @@ await runCommand(async ({ db, collections }) => {
     const buyer = await account("Buyer");
     const admin = await account("Admin");
     const dashboard = "/dashboard/admin";
+    const sellerDashboard = "/dashboard/seller";
+    await request(sellerDashboard, "GET", null, undefined, 401);
+    await request(sellerDashboard, "GET", buyer, undefined, 403);
+    await request(sellerDashboard, "GET", admin, undefined, 403);
+    async function checkCounts(status, account = seller) {
+      const counts = { Approved: 0, Pending: 0, Rejected: 0, Archived: 0 };
+      if (status) counts[status] = 1;
+      const result = await request(sellerDashboard + "?sellerId=" + seller.id, "GET", account);
+      assert.deepEqual(result.data.products, { total: status ? 1 : 0, counts });
+    }
+    await checkCounts();
     await request(dashboard, "GET", null, undefined, 401);
     await request(dashboard, "GET", buyer, undefined, 403);
     await request(dashboard, "GET", seller, undefined, 403);
@@ -120,6 +131,8 @@ await runCommand(async ({ db, collections }) => {
     form.append("tags", "design");
     const { data } = await request(root, "POST", seller, form, 201);
     const created = await overview();
+    await checkCounts("Pending");
+    await checkCounts(null, other);
     assert.equal(created.totalProducts, before.totalProducts + 1);
     assert.equal(created.pendingProducts, before.pendingProducts + 1);
     const categoryTotal = stats => stats.categories.find(row => row.name === category.name)?.count ?? 0;
@@ -180,6 +193,7 @@ await runCommand(async ({ db, collections }) => {
     assert.equal(detail.file.version, 1);
     assert.equal(detail.file.key, undefined);
     await decide({ status: "Rejected", revision: 1, reason: "More detail" });
+    await checkCounts("Rejected");
     await decide(approve(1), 409);
     await request(publicPath, "GET", null, undefined, 404);
     assert.equal((await request(path, "GET", seller)).data.rejectionReason, "More detail");
@@ -351,7 +365,9 @@ await runCommand(async ({ db, collections }) => {
     assert.equal(files.size, 2);
     await request(publicPath, "GET", null, undefined, 404);
     await decide(approve(5));
+    await checkCounts("Approved");
     await decide({ status: "Archived", revision: 6 });
+    await checkCounts("Archived");
     assert.equal((await request(storePath, "GET")).data.productCount, 0);
     assert.deepEqual(await highlights(), { creator: undefined, product: undefined });
     await request(publicPath, "GET", null, undefined, 404);
@@ -366,6 +382,8 @@ await runCommand(async ({ db, collections }) => {
     assert.equal((await publicList()).meta.total, 0);
     assert.ok((await products.findOne(filter)).deletedAt);
     const removed = await overview();
+    await checkCounts();
+    console.log("Verified Seller dashboard role, ownership and status counts through deletion.");
     assert.equal(removed.totalProducts, before.totalProducts);
     assert.equal(removed.pendingProducts, before.pendingProducts);
     const accountAfter = await users.findOne({ _id: other.id });

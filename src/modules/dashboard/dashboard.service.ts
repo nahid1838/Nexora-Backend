@@ -1,5 +1,23 @@
+import type { ObjectId } from "mongodb";
 import { getDatabase } from "../../database/client.js";
-import type { User } from "../../database/types.js";
+import type { Product, User } from "../../database/types.js";
+
+export async function sellerOverview(sellerId: ObjectId) {
+  const { collections } = await getDatabase();
+  // Match the Seller's full inventory, including archived listings, in one query.
+  const rows = await collections.products.aggregate<{ _id: Product["status"]; count: number }>([
+    { $match: { sellerId, deletedAt: { $exists: false } } },
+    { $group: { _id: "$status", count: { $sum: 1 } } },
+  ]).toArray();
+
+  const counts = { Approved: 0, Pending: 0, Rejected: 0, Archived: 0 };
+  let total = 0;
+  for (const row of rows) {
+    counts[row._id] = row.count;
+    total += row.count;
+  }
+  return { products: { total, counts } };
+}
 
 const timeZone = "Asia/Dhaka";
 
