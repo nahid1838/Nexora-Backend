@@ -27,7 +27,13 @@ Use the ignored .env in this folder. Set MONGODB_DB_NAME to nexora_dev or nexora
 
 Run `npm run db:orders` on an existing development or test database before the general setup or verification scripts. It checks the previous or current order validator, adds missing order indexes and verifies the updated validator. It preserves existing documents and legacy payment constraints. Fresh databases use `npm run db:setup` directly.
 
-The internal `preparePendingOrder` service is reserved for payment initiation. Quote confirmation still performs no writes. Stripe API calls and payment settlement are deferred.
+Quote confirmation is read-only. Stripe test Checkout creates a pending order. The webhook and authenticated return checks verify payment before settlement.
+
+### Private purchase downloads
+
+An active Buyer can request `GET /api/orders/:id/downloads/:productId` with a valid session token for a completed, paid purchase. The server signs the purchased ZIP version for 60 seconds. Treat this URL as a temporary credential and never log it. The order records link issuance in `items[].lastAccessedAt`. Supabase transfers the bytes directly.
+
+To run the optional private-storage integration check, set `MONGODB_DB_NAME` to `nexora_test` and `VERIFY_PRIVATE_DOWNLOAD` to `1` for the test process running `npm run products:verify`. This uses the configured private Supabase bucket, writes a small test ZIP at a new key, verifies the downloaded bytes after listing deletion and removes the temporary object. Leave the opt-in flag unset for ordinary tests.
 
 1. Run `npm run db:setup` on the isolated database. This installs the six validators and missing indexes and inserts missing categories by slug. Inspect schema or index conflicts before retrying. The script never drops existing definitions.
 2. Run `npm run db:verify`. It expects the six marketplace collections and permits the four approved auth collections. It repeats the seed, writes temporary fixtures, checks transactions and reports query plans. Cleanup targets generated IDs only. An interrupted process can leave fixtures behind.

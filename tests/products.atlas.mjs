@@ -4,6 +4,7 @@ import { once } from "node:events";
 import express from "express";
 import { Long, ObjectId } from "mongodb";
 import { app } from "../src/app.ts";
+import { privateStorage } from "../src/integrations/storage/supabase.ts";
 import { preparePendingOrder } from "../src/modules/checkout/pending-order.ts";
 import { verifySettlement } from "./settlement.atlas.mjs";
 import { catalogPipeline } from "../src/modules/products/products.catalog.ts";
@@ -293,6 +294,8 @@ await runCommand(async ({ db, collections }) => {
     const pendingFilter = { _id: new ObjectId(prepared.orderId), buyerId: buyer.id };
     const snapshot = await collections.orders.findOne(pendingFilter);
     const receiptPath = "/orders/" + prepared.orderId;
+    await request(receiptPath + "/downloads/" + data.id, "GET", buyer, undefined, 403);
+    const outsider = await account("Buyer");
     await request(receiptPath, "GET", null, undefined, 401);
     await request(receiptPath, "GET", seller, undefined, 403);
     const receipt = (await request(receiptPath, "GET", buyer)).data;
@@ -327,7 +330,6 @@ await runCommand(async ({ db, collections }) => {
         assert.ok(first.data.url.startsWith("https://checkout.stripe.com/"));
         assert.ok((await init()).data.url === first.data.url);
         const body = { orderId: prepared.orderId };
-        const outsider = await account("Buyer");
         await request(receiptPath, "GET", outsider, undefined, 404);
         await request("/payments/reconcile", "POST", outsider, body, 404);
         await request("/payments/reconcile", "POST", buyer, { ...body, status: "Paid" }, 422);
@@ -570,6 +572,44 @@ await runCommand(async ({ db, collections }) => {
     const purchase = await collections.orders.findOne({ _id: orderId });
     assert.equal(purchase.items[0].privateKey, original.file.key);
     assert.equal(purchase.items[0].fileVersion, 1);
+    const downloadPath = "/orders/" + orderId + "/downloads/" + data.id;
+    await request(downloadPath, "GET", null, undefined, 401);
+    await request(downloadPath, "GET", seller, undefined, 403);
+    await request(downloadPath, "GET", outsider, undefined, 403);
+    await request(downloadPath + "?key=untrusted", "GET", buyer, undefined, 400);
+    await request("/orders/" + orderId + "/downloads/" + new ObjectId(), "GET", buyer, undefined, 403);
+    await users.updateOne({ _id: buyer.id }, { $set: { status: "Blocked" } });
+    await request(downloadPath, "GET", buyer, undefined, 403);
+    await users.updateOne({ _id: buyer.id }, { $set: { status: "Active" } });
+    assert.equal((await collections.orders.findOne({ _id: orderId })).items[0].lastAccessedAt, undefined);
+    console.log("Verified guest, role, blocked, unpaid, foreign order and wrong product download denial.");
+
+    // Opt in only for a harmless test ZIP at this run's newly generated, non-overwriting key.
+    if (process.env.VERIFY_PRIVATE_DOWNLOAD === "1") {
+      assert.equal(db.databaseName, "nexora_test");
+      const storage = await privateStorage();
+      await storage.put(original.file.key, zip);
+      try {
+        const response = await fetch(base + downloadPath, {
+          headers: { origin: env.siteOrigin, authorization: "Bearer " + buyer.token },
+        });
+        assert.equal(response.status, 200);
+        assert.match(response.headers.get("cache-control"), /private, no-store/);
+        const result = (await response.json()).data;
+        assert.deepEqual(Object.keys(result), ["url"]);
+        assert.ok(new URL(result.url).pathname.endsWith("/" + original.file.key));
+        const transfer = await fetch(result.url, { redirect: "error", headers: { Origin: env.siteOrigin } });
+        assert.equal(transfer.status, 200);
+        assert.ok(Buffer.from(await transfer.arrayBuffer()).equals(zip));
+        const accessed = await collections.orders.findOne({ _id: orderId });
+        assert.ok(accessed.items[0].lastAccessedAt instanceof Date);
+        assert.equal(accessed.items[0].lastDownloadedAt, undefined);
+        assert.ok(!JSON.stringify(accessed).includes(result.url));
+        console.log("Verified original purchased ZIP bytes from private Supabase after replacement and deletion.");
+      } finally {
+        await storage.remove(original.file.key);
+      }
+    }
     assert.equal(files.size, 2);
     const second = await request(root, "POST", seller, multipart(fields, true), 201);
     await request(root + "/" + second.data.id, "DELETE", seller, { revision: 2 }, 409);

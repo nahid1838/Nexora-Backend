@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { randomBytes } from "node:crypto";
 import { ObjectId } from "mongodb";
 import { app } from "../src/app.ts";
+import { verifyBuyerActivity } from "./buyer-activity.atlas.mjs";
 import { env } from "../src/config/env.ts";
 import { runCommand } from "../src/database/command.ts";
 
@@ -68,8 +69,9 @@ await runCommand(async ({ db, collections }) => {
     assert.equal(profile.bio, null);
     assert.ok(Date.parse(profile.joinedAt));
     assert.deepEqual(Object.keys(profile).sort(), [
-      "applicationStatus", "bio", "email", "emailVerified", "image", "joinedAt", "name", "phone",
+      "activity", "applicationStatus", "bio", "email", "emailVerified", "image", "joinedAt", "name", "phone",
     ]);
+    await verifyBuyerActivity(collections, buyer, other, summary);
     await submit({}, 401);
     await submit(admin, 403);
     await request("/applications/me", "GET", undefined, admin, 403);

@@ -9,6 +9,7 @@ import { cartItems, readCart } from "../cart/cart.service.js";
 import { quoteItems } from "./quote.js";
 import { hostedSession, startCheckout, testStripe } from "./stripe.js";
 import { reconcileReturn } from "./webhook.js";
+import { downloadOrderItem } from "./download.js";
 
 const fingerprint = z.string().regex(/^[a-f0-9]{64}$/).optional();
 const selection = z.union([
@@ -23,6 +24,8 @@ const selection = z.union([
 export const checkoutRoutes = Router();
 export const paymentRoutes = Router();
 export const orderRoutes = Router();
+
+orderRoutes.get("/:id/downloads/:productId", verifyToken, verifyBuyer, downloadOrderItem);
 
 orderRoutes.get("/:id", verifyToken, verifyBuyer, async (request, response) => {
   response.set("Cache-Control", "private, no-store");

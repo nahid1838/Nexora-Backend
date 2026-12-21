@@ -77,6 +77,12 @@ export async function signedDownload(
   const item = order?.items.find(line => line.productId.equals(productId));
   if (!item || !item.privateKey.startsWith("products/" + item.sellerId.toHexString() + "/")
     || !/^products\/[a-f0-9]{24}\/[a-f0-9-]{36}\.zip$/.test(item.privateKey)) throw denied();
-  const storage = await connect();
-  return storage.sign(item.privateKey);
+  try {
+    const storage = await connect();
+    const url = await storage.sign(item.privateKey);
+    // Only the URL leaves the server. Recheck this exact snapshot before releasing it.
+    return { url, privateKey: item.privateKey, fileVersion: item.fileVersion };
+  } catch {
+    throw new ApiError(503, "STORAGE_UNAVAILABLE", "Could not prepare the download. Please try again.");
+  }
 }

@@ -3,14 +3,16 @@ import { getDatabase } from "../../database/client.js";
 import type { Product, User } from "../../database/types.js";
 import { ApiError } from "../../shared/errors/ApiError.js";
 import { findOwnApplication } from "../applications/applications.repository.js";
+import { buyerActivity } from "./buyer-activity.js";
 
 export async function buyerOverview(buyerId: ObjectId) {
   const { collections } = await getDatabase();
-  const [buyer, application] = await Promise.all([
+  const [buyer, application, activity] = await Promise.all([
     collections.users.findOne({ _id: buyerId, role: "Buyer", status: "Active" }, {
       projection: { name: 1, email: 1, emailVerified: 1, image: 1, phone: 1, bio: 1, createdAt: 1 },
     }),
     findOwnApplication(buyerId),
+    buyerActivity(collections, buyerId),
   ]);
   if (!buyer) throw new ApiError(403, "FORBIDDEN", "Buyer account unavailable.");
 
@@ -18,6 +20,7 @@ export async function buyerOverview(buyerId: ObjectId) {
     name: buyer.name, email: buyer.email, emailVerified: buyer.emailVerified,
     image: buyer.image ?? null, phone: buyer.phone ?? null, bio: buyer.bio ?? null,
     joinedAt: buyer.createdAt, applicationStatus: application?.status ?? null,
+    activity,
   };
 }
 

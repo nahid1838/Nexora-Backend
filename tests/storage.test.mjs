@@ -86,7 +86,7 @@ test("generated keys, metadata, cleanup and protection of previously committed f
 
 test("sign only the owned, paid order line and never the current product version", async () => {
   const key = "products/" + sellerId.toHexString() + "/12345678-1111-4222-8333-123456789abc.zip";
-  const item = { productId, sellerId, privateKey: key };
+  const item = { productId, sellerId, privateKey: key, fileVersion: 1 };
   let order = { items: [item] };
   const database = { ...db, orders: { findOne: async query => {
     assert.deepEqual(query, {
@@ -96,8 +96,10 @@ test("sign only the owned, paid order line and never the current product version
   } } };
   const signed = [];
   const download = (id = buyerId) => signedDownload(database, id, orderId, productId,
-    async () => ({ sign: async value => signed.push(value) }));
-  await download();
+    async () => ({ sign: async value => { signed.push(value); return "temporary-url"; } }));
+  assert.deepEqual(await download(), { url: "temporary-url", privateKey: key, fileVersion: 1 });
+  await assert.rejects(signedDownload(database, buyerId, orderId, productId,
+    async () => { throw new Error("sensitive provider error"); }), { status: 503, code: "STORAGE_UNAVAILABLE" });
   await assert.rejects(download(sellerId), { status: 403 });
   for (const invalid of [null, { items: [] }, { items: [{ ...item, privateKey: "../other.zip" }] }]) {
     order = invalid;
