@@ -6,6 +6,7 @@ import { verifyToken } from "../../middleware/verifyToken.js";
 import { ApiError } from "../../shared/errors/ApiError.js";
 import { cartItems, readCart } from "../cart/cart.service.js";
 import { quoteItems } from "./quote.js";
+import { startCheckout } from "./stripe.js";
 
 const fingerprint = z.string().regex(/^[a-f0-9]{64}$/).optional();
 const selection = z.union([
@@ -18,6 +19,12 @@ const selection = z.union([
 ]);
 
 export const checkoutRoutes = Router();
+export const paymentRoutes = Router();
+
+paymentRoutes.post("/init", verifyToken, verifyBuyer, async (request, response) => {
+  const data = await startCheckout(response.locals.identity, request.body);
+  response.set("Cache-Control", "no-store").json({ data });
+});
 
 checkoutRoutes.post("/quote", verifyToken, verifyBuyer, async (request, response) => {
   const input = selection.safeParse(request.body);

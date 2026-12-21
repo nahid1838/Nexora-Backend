@@ -84,6 +84,9 @@ export async function preparePendingOrder(actor: Identity, input: unknown) {
 
     const items = await cartItems(buyerId, ids, session);
     const quote = quoteItems(buyerId.toHexString(), items, request.fingerprint);
+    if (quote.lines.length > 100 || quote.total > 99_999_999) {
+      throw new ApiError(422, "CHECKOUT_LIMIT", "This selection exceeds Stripe checkout limits. Choose fewer products.");
+    }
 
     // Keep private storage keys out of public catalog and quote responses.
     const products = await collections.products.find({ _id: { $in: ids } }, {

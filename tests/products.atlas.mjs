@@ -307,6 +307,24 @@ await runCommand(async ({ db, collections }) => {
     await request(cartPath, "DELETE", buyer, undefined, 204);
     assert.deepEqual(await preparePendingOrder(actor, confirmation), prepared);
     assert.deepEqual(await collections.orders.findOne(pendingFilter), snapshot);
+    if (process.env.VERIFY_STRIPE_TEST === "1") {
+      const { default: Stripe } = await import("stripe");
+      assert.ok(process.env.STRIPE_SECRET_KEY?.startsWith("sk_test_"));
+      const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+      const init = () => request("/payments/init", "POST", buyer, confirmation);
+      try {
+        const first = await init();
+        assert.equal(first.data.orderId, prepared.orderId);
+        assert.ok(first.data.url.startsWith("https://checkout.stripe.com/"));
+        assert.ok((await init()).data.url === first.data.url);
+        assert.equal((await collections.orders.findOne(pendingFilter)).status, "Pending");
+      } finally {
+        const saved = await collections.orders.findOne(pendingFilter);
+        if (saved.payment.checkoutSessionId) await stripe.checkout.sessions.expire(saved.payment.checkoutSessionId);
+      }
+      await request("/payments/init", "POST", buyer, confirmation, 409);
+      console.log("Verified test Checkout creation, replay and refusal after expiration.");
+    }
     await assert.rejects(preparePendingOrder({ ...actor, sessionId: new ObjectId() }, confirmation), { code: "UNAUTHORIZED" });
     await request(cartPath, "DELETE", buyer, undefined, 204);
     assert.deepEqual(await cart(), []);
