@@ -3,6 +3,7 @@ import { getAuth } from "../../config/auth.js";
 import { env, readAuthEnv } from "../../config/env.js";
 import { ApiError } from "../../shared/errors/ApiError.js";
 import { credentials } from "./validation.js";
+import { googlePurchaseReturn, purchaseReturn } from "./purchase-return.js";
 
 export const authRoutes = Router();
 const endpoints = new Set([
@@ -33,8 +34,9 @@ authRoutes.use(async (request, response) => {
       init.body = JSON.stringify(credentials(request.body, path === "/sign-up/email"));
     } else if (path === "/sign-in/social") {
       if (!google || request.body.provider !== "google") throw new ApiError(400, "PROVIDER", "Google unavailable.");
-      const destination = request.body.returnTo === "/become-a-seller"
-        ? "/become-a-seller" : request.body.returnTo === "/checkout" ? "/checkout" : "/dashboard";
+      const intent = purchaseReturn(request.body.returnTo);
+      const destination = intent ?? (request.body.returnTo === "/become-a-seller"
+        ? "/become-a-seller" : request.body.returnTo === "/checkout" ? "/checkout" : "/dashboard");
       init.body = JSON.stringify({ provider: "google", callbackURL: url + destination, errorCallbackURL: url + "/login?error=google" });
     } else {
       init.body = "{}";
@@ -53,6 +55,8 @@ authRoutes.use(async (request, response) => {
   for (const cookie of result.headers.getSetCookie()) response.append("Set-Cookie", cookie);
   if (path === "/callback/google" && result.status === 302) {
     const location = result.headers.get("location");
+    const intent = googlePurchaseReturn(location, url);
+    if (intent) return response.redirect(intent);
     if (location === url + "/dashboard") return response.redirect("/dashboard");
     if (location === url + "/checkout") return response.redirect("/checkout");
     if (location === url + "/become-a-seller") return response.redirect("/become-a-seller#application");
