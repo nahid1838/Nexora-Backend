@@ -56,6 +56,20 @@ await runCommand(async ({ db, collections }) => {
     const own = async actor => (await request("/applications/me", "GET", undefined, actor)).body.data;
 
     assert.equal(await own(buyer), null);
+    const dashboard = "/dashboard/buyer";
+    await request(dashboard, "GET", undefined, {}, 401);
+    await request(dashboard, "GET", undefined, admin, 403);
+    const summary = async actor => (await request(dashboard + "?buyerId=" + buyer.id, "GET", undefined, actor)).body.data;
+    const profile = await summary(buyer);
+    assert.equal(profile.email, buyer.credentials.email);
+    assert.equal(profile.name, "Temporary member");
+    assert.equal(profile.applicationStatus, null);
+    assert.equal(profile.phone, null);
+    assert.equal(profile.bio, null);
+    assert.ok(Date.parse(profile.joinedAt));
+    assert.deepEqual(Object.keys(profile).sort(), [
+      "applicationStatus", "bio", "email", "emailVerified", "image", "joinedAt", "name", "phone",
+    ]);
     await submit({}, 401);
     await submit(admin, 403);
     await request("/applications/me", "GET", undefined, admin, 403);
@@ -64,6 +78,10 @@ await runCommand(async ({ db, collections }) => {
     assert.deepEqual(results.map(r => r.status).sort(), [201, 409]);
     const first = await own(buyer);
     assert.equal(first.status, "Pending");
+    assert.equal((await summary(buyer)).applicationStatus, "Pending");
+    const separate = await summary(other);
+    assert.equal(separate.email, other.credentials.email);
+    assert.equal(separate.applicationStatus, null);
     assert.equal(first.storeName, "Studio");
     assert.equal(first.contact, undefined);
     assert.equal(await own(other), null);
@@ -93,6 +111,8 @@ await runCommand(async ({ db, collections }) => {
     assert.equal((await review(first.id, reject, 200)).body.data.role, "Buyer");
     const firstId = new ObjectId(first.id);
     assert.equal((await own(buyer)).reason, "Clarify your products.");
+    assert.equal((await summary(buyer)).applicationStatus, "Rejected");
+    console.log("Verified private Buyer overview, account isolation and current application status.");
     await submit(buyer, 201);
     const next = await own(buyer);
     assert.notEqual(next.id, first.id);
