@@ -317,13 +317,38 @@ await runCommand(async ({ db, collections }) => {
         assert.equal(first.data.orderId, prepared.orderId);
         assert.ok(first.data.url.startsWith("https://checkout.stripe.com/"));
         assert.ok((await init()).data.url === first.data.url);
+        const body = { orderId: prepared.orderId };
+        const outsider = await account("Buyer");
+        await request("/payments/reconcile", "POST", outsider, body, 404);
+        await request("/payments/reconcile", "POST", buyer, { ...body, status: "Paid" }, 422);
+        await request("/payments/reconcile", "POST", buyer, body, 204);
         assert.equal((await collections.orders.findOne(pendingFilter)).status, "Pending");
       } finally {
         const saved = await collections.orders.findOne(pendingFilter);
         if (saved.payment.checkoutSessionId) await stripe.checkout.sessions.expire(saved.payment.checkoutSessionId);
       }
       await request("/payments/init", "POST", buyer, confirmation, 409);
-      console.log("Verified test Checkout creation, replay and refusal after expiration.");
+      const saved = await collections.orders.findOne(pendingFilter);
+      const secret = "whsec_" + randomBytes(32).toString("hex");
+      process.env.STRIPE_WEBHOOK_SECRET = secret;
+      const payload = JSON.stringify({
+        id: "evt_" + randomBytes(12).toString("hex"), type: "checkout.session.expired", livemode: false,
+        data: { object: { object: "checkout.session", id: saved.payment.checkoutSessionId, livemode: false } },
+      });
+      const send = () => fetch(base + "/payments/webhook", {
+        method: "POST", body: payload, headers: {
+          "Content-Type": "application/json",
+          "Stripe-Signature": Stripe.webhooks.generateTestHeaderString({ payload, secret }),
+        },
+      });
+      assert.equal((await send()).status, 204);
+      assert.equal((await send()).status, 204);
+      const expired = await collections.orders.findOne(pendingFilter);
+      assert.equal(expired.status, "Cancelled");
+      assert.equal(expired.payment.status, "Cancelled");
+      assert.equal(expired.payment.processedEventIds.length, 1);
+      assert.equal((await init()).data.status, "Cancelled");
+      console.log("Verified Checkout replay, owner-only recheck and signed expiration replay.");
     }
     await assert.rejects(preparePendingOrder({ ...actor, sessionId: new ObjectId() }, confirmation), { code: "UNAUTHORIZED" });
     await request(cartPath, "DELETE", buyer, undefined, 204);
@@ -486,7 +511,8 @@ await runCommand(async ({ db, collections }) => {
       request(path, "PATCH", seller, multipart({ revision: 4, name, discountPrice: "" }, true), [200, 409])));
     assert.deepEqual(race.map(r => r.status).sort(), [200, 409]);
     const next = await products.findOne(filter);
-    assert.deepEqual(await preparePendingOrder(actor, confirmation), prepared);
+    const expectedStatus = process.env.VERIFY_STRIPE_TEST === "1" ? "Cancelled" : "Pending";
+    assert.deepEqual(await preparePendingOrder(actor, confirmation), { ...prepared, status: expectedStatus });
     assert.deepEqual((await collections.orders.findOne(pendingFilter)).items, snapshot.items);
     assert.equal(next.status, "Pending");
     assert.equal(await findReview(), undefined);

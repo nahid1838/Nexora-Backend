@@ -14,6 +14,7 @@ import { homeRoutes } from "./modules/home/home.routes.js";
 import { imageRoutes } from "./modules/images/images.routes.js";
 import { cartRoutes } from "./modules/cart/cart.routes.js";
 import { checkoutRoutes, paymentRoutes } from "./modules/checkout/checkout.routes.js";
+import { stripeWebhook } from "./modules/checkout/webhook.js";
 import { adminProductRoutes, publicProductRoutes, sellerProductRoutes } from "./modules/products/products.routes.js";
 import { ApiError } from "./shared/errors/ApiError.js";
 
@@ -21,6 +22,8 @@ export const app = express();
 
 app.disable("x-powered-by");
 app.use(requestId);
+// Stripe signs the exact request bytes. Only this POST bypasses browser origin checks.
+app.post("/api/payments/webhook", express.raw({ type: "application/json", limit: "256kb", inflate: false }), stripeWebhook);
 app.use(checkOrigin);
 app.use("/api", requestLimit(240));
 app.use(["/api/auth/sign-in", "/api/auth/sign-up"], requestLimit(20));

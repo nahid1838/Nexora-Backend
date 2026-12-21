@@ -7,6 +7,7 @@ import { ApiError } from "../../shared/errors/ApiError.js";
 import { cartItems, readCart } from "../cart/cart.service.js";
 import { quoteItems } from "./quote.js";
 import { startCheckout } from "./stripe.js";
+import { reconcileReturn } from "./webhook.js";
 
 const fingerprint = z.string().regex(/^[a-f0-9]{64}$/).optional();
 const selection = z.union([
@@ -20,6 +21,13 @@ const selection = z.union([
 
 export const checkoutRoutes = Router();
 export const paymentRoutes = Router();
+
+paymentRoutes.post("/reconcile", verifyToken, verifyBuyer, async (request, response) => {
+  const input = z.strictObject({ orderId: z.string().regex(/^[a-f0-9]{24}$/) }).safeParse(request.body);
+  if (!input.success) throw new ApiError(422, "INVALID_ORDER", "Supply an order ID.");
+  await reconcileReturn(response.locals.identity.userId, objectId(input.data.orderId));
+  response.status(204).end();
+});
 
 paymentRoutes.post("/init", verifyToken, verifyBuyer, async (request, response) => {
   const data = await startCheckout(response.locals.identity, request.body);

@@ -61,12 +61,16 @@ export async function hostedSession(stripe: Stripe, order: Order, fromCart: bool
   return { id: session.id, url: session.url };
 }
 
-export async function startCheckout(actor: Identity, input: unknown) {
+export function testStripe() {
   const key = process.env.STRIPE_SECRET_KEY;
   if (!key?.startsWith("sk_test_") || (env.nodeEnv === "production" && !env.siteOrigin.startsWith("https://"))) {
     throw unavailable();
   }
-  const stripe = new Stripe(key, { timeout: 8000, maxNetworkRetries: 1 });
+  return new Stripe(key, { timeout: 8000, maxNetworkRetries: 1 });
+}
+
+export async function startCheckout(actor: Identity, input: unknown) {
+  const stripe = testStripe();
   const attempt = await preparePendingOrder(actor, input);
   if (attempt.status !== "Pending") return attempt;
   const { collections: { orders } } = await getDatabase();
