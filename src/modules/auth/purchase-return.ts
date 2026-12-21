@@ -3,7 +3,7 @@ export function purchaseReturn(value: unknown) {
   if (typeof value !== "string") return null;
   const purchase = /^\/(?:purchase\/(?:buy|cart)\/|payment\/pending\?order=)[a-f0-9]{24}$/.test(value);
   const history = /^\/dashboard\/buyer\/purchases(?:\/[a-f0-9]{24})?$/.test(value);
-  return purchase || history ? value : null;
+  return purchase || history || value === "/dashboard/buyer/reviews" ? value : null;
 }
 
 export function googlePurchaseReturn(location: string | null, origin: string) {

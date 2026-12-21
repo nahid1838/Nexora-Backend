@@ -49,7 +49,7 @@ await runCommand(async ({ db, collections }) => {
   const emails = [];
   const orderId = new ObjectId();
   const pendingKey = "v2:" + new ObjectId().toHexString();
-  const reviewId = new ObjectId();
+  let reviewId = new ObjectId();
   const { users, products, categories } = collections;
 
   async function request(path, method, actor, body, expected = 200) {
@@ -470,6 +470,12 @@ await runCommand(async ({ db, collections }) => {
     console.log("Verified Admin review, rejection feedback, concurrent approval and public projections.");
 
     // Keep a temporary paid snapshot of version 1 through replacement and deletion.
+    const reviewPath = publicPath + "/reviews";
+    const feedback = { rating: 4, comment: "Clear instructions" };
+    await request(reviewPath, "POST", buyer, feedback, 403);
+    await request(reviewPath, "POST", seller, feedback, 403);
+    await request(reviewPath, "POST", null, feedback, 401);
+    await request("/reviews/me", "GET", null, undefined, 401);
     const now = new Date();
     const total = Long.fromNumber(8500);
     await collections.orders.insertOne({
@@ -521,7 +527,54 @@ await runCommand(async ({ db, collections }) => {
     });
     await collections.reviews.updateOne(review, { $set: { status: "Deleted", deletedAt: new Date() } });
     assert.equal(await findReview(), undefined);
-    await collections.reviews.updateOne(review, { $set: { status: "Visible" }, $unset: { deletedAt: "" } });
+    for (const invalid of [{ rating: 6 }, { rating: 1.5 }, { comment: " " }, { comment: "x".repeat(1001) }, { buyerId: buyer.id }]) {
+      await request(reviewPath, "POST", buyer, { ...feedback, ...invalid }, 422);
+    }
+    const submissions = await Promise.all([1, 2].map(() => request(reviewPath, "POST", buyer, feedback, [201, 409])));
+    assert.deepEqual(submissions.map(value => value.status).sort(), [201, 409]);
+    const edit = "/reviews/" + reviewId;
+    const mine = await request("/reviews/me?productId=" + data.id, "GET", buyer);
+    assert.equal(mine.data[0].id, String(reviewId));
+    assert.equal((await request("/reviews/me", "GET", outsider)).meta.total, 0);
+    await request(edit, "PATCH", outsider, feedback, 404);
+    await request(edit, "DELETE", outsider, undefined, 404);
+    await request(edit, "PATCH", seller, feedback, 403);
+    await request(edit, "PATCH", buyer, { rating: 5 });
+    assert.equal((await findReview()).comment, "Clear instructions");
+    await request(edit, "PATCH", buyer, { comment: "Updated review" });
+    assert.equal((await findReview()).comment, "Updated review");
+    const published = (await request(reviewPath, "GET")).data;
+    assert.deepEqual(published, [await findReview()]);
+    assert.equal((await products.findOne(filter)).averageRating, 5);
+    const extraId = new ObjectId();
+    const originalOrder = await collections.orders.findOne({ _id: orderId });
+    try {
+      await collections.orders.insertOne({
+        ...originalOrder, _id: extraId, buyerId: outsider.id,
+        payment: { ...originalOrder.payment, tranId: String(extraId), valId: String(extraId) },
+      });
+      const secondReview = await request(reviewPath, "POST", outsider, { ...feedback, rating: 2 }, 201);
+      assert.equal((await products.findOne(filter)).averageRating, 3.5);
+      assert.equal((await products.findOne(filter)).ratingCount, 2);
+      await request("/reviews/" + secondReview.data.id, "DELETE", outsider, undefined, 204);
+    } finally {
+      await collections.reviews.deleteMany({ orderId: extraId });
+      await collections.orders.deleteOne({ _id: extraId });
+    }
+    await request(edit, "DELETE", buyer, undefined, 204);
+    const unrated = await products.findOne(filter);
+    assert.equal(unrated.ratingCount, 0);
+    assert.equal(unrated.averageRating, undefined);
+    assert.equal((await request(reviewPath, "GET")).meta.total, 0);
+    await collections.reviews.updateOne(review, {
+      $set: { status: "Moderated", moderatedBy: admin.id, moderatedAt: new Date(), moderationReason: "Test" },
+      $unset: { deletedAt: "" },
+    });
+    await request(reviewPath, "POST", buyer, feedback, 403);
+    await collections.reviews.deleteOne(review);
+    const newReview = await request(reviewPath, "POST", buyer, feedback, 201);
+    reviewId = new ObjectId(newReview.data.id);
+    console.log("Verified purchase-only reviews, concurrent duplicates, moderation, ownership, deletion and rating averages.");
     await request("/home?creatorPage=0", "GET", null, undefined, 400);
     const expanded = await request("/home?creatorPage=1", "GET");
     assert.ok(expanded.data.creators.some(row => row.id === seller.id.toHexString()));
@@ -536,6 +589,7 @@ await runCommand(async ({ db, collections }) => {
     assert.deepEqual(await preparePendingOrder(actor, confirmation), { ...prepared, status: expectedStatus });
     assert.deepEqual((await collections.orders.findOne(pendingFilter)).items, snapshot.items);
     assert.equal(next.status, "Pending");
+    assert.equal((await request(reviewPath, "GET")).meta.total, 0);
     assert.equal(await findReview(), undefined);
     assert.equal(next.revision, 5);
     assert.equal(next.totalSales, 1);
@@ -619,7 +673,7 @@ await runCommand(async ({ db, collections }) => {
     console.log("Verified re-review, competing edits, archive, deletion and preserved purchased versions.");
   } finally {
     server.close();
-    await collections.reviews.deleteOne({ _id: reviewId, orderId });
+    await collections.reviews.deleteMany({ orderId });
     await collections.orders.deleteOne({ _id: orderId, "payment.tranId": orderId.toHexString() });
     await collections.orders.deleteOne({ idempotencyKey: pendingKey, "payment.gateway": "Stripe" });
     for (const user of await users.find({ email: { $in: emails } }).toArray()) {
