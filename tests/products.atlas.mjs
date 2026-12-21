@@ -150,6 +150,12 @@ await runCommand(async ({ db, collections }) => {
     const filter = { _id: new ObjectId(data.id), sellerId: seller.id };
     const original = await products.findOne(filter);
     const cartPath = "/cart/" + data.id;
+    const savedPath = "/wishlist/" + data.id;
+    await request("/wishlist", "GET", null, undefined, 401);
+    await request(savedPath, "PUT", seller, undefined, 403);
+    await request(savedPath, "PUT", buyer, undefined, 404);
+    const compare = "/products/compare?ids=";
+    assert.deepEqual((await request(compare + data.id, "GET")).data, []);
     const quote = (body, expected = 200, actor = buyer) => request("/checkout/quote", "POST", actor, body, expected);
     const direct = { productIds: [data.id] };
     await quote(direct, 401, null);
@@ -256,6 +262,16 @@ await runCommand(async ({ db, collections }) => {
     const decisions = await Promise.all([decide(approve(3), [200, 409]), decide(approve(3), [200, 409])]);
     assert.deepEqual(decisions.map(result => result.status).sort(), [200, 409]);
     const visible = (await request(publicPath, "GET")).data;
+    const save = () => request(savedPath, "PUT", buyer, undefined, 204);
+    await Promise.all([save(), save()]);
+    const wishlist = async actor => (await request("/wishlist", "GET", actor)).data;
+    const savedItems = await wishlist(buyer);
+    assert.equal(savedItems.length, 1);
+    assert.equal(savedItems[0].product.id, data.id);
+    assert.equal(savedItems[0].product.file, undefined);
+    await request(savedPath, "DELETE", buyer, undefined, 204);
+    assert.deepEqual(await wishlist(buyer), []);
+    await save();
     await request(cartPath, "PUT", buyer, { quantity: 2, price: 1 }, 422);
     const add = () => request(cartPath, "PUT", buyer, undefined, 204);
     const full = Array.from({ length: 200 }, () => new ObjectId());
@@ -296,6 +312,7 @@ await runCommand(async ({ db, collections }) => {
     const receiptPath = "/orders/" + prepared.orderId;
     await request(receiptPath + "/downloads/" + data.id, "GET", buyer, undefined, 403);
     const outsider = await account("Buyer");
+    assert.deepEqual(await wishlist(outsider), []);
     await request(receiptPath, "GET", null, undefined, 401);
     await request(receiptPath, "GET", seller, undefined, 403);
     const receipt = (await request(receiptPath, "GET", buyer)).data;
@@ -425,6 +442,19 @@ await runCommand(async ({ db, collections }) => {
     };
     try {
       await products.insertMany(variants);
+      const selection = [thirdId, firstId, secondId];
+      const comparison = (await request(compare + selection.join(","), "GET")).data;
+      assert.deepEqual(comparison.map(row => row.id), selection);
+      assert.equal(comparison[0].format, visible.file.type);
+      assert.equal(comparison[0].effectivePrice, 9000);
+      assert.equal(comparison[0].category, visible.category);
+      assert.equal(comparison[0].ratingCount, 0);
+      assert.doesNotMatch(JSON.stringify(comparison), /privateKey|products\/|email|previews/);
+      assert.deepEqual((await request(compare + ids[3], "GET")).data, []);
+      for (const value of ["", "invalid", firstId + "," + firstId, ids.join(",")]) {
+        await request(compare + value, "GET", null, undefined, 400);
+      }
+      console.log("Verified private wishlist, duplicate saves, removal, comparison limits and public visibility.");
       await verifyCheckoutRaces(collections.orders, actor, quote, firstId, secondId, thirdId);
       await measureCatalog(products, {}, "recent");
       await measureCatalog(products, { searchTerms: { $all: ["icons"] } }, "recent");
@@ -589,6 +619,7 @@ await runCommand(async ({ db, collections }) => {
     assert.deepEqual(await preparePendingOrder(actor, confirmation), { ...prepared, status: expectedStatus });
     assert.deepEqual((await collections.orders.findOne(pendingFilter)).items, snapshot.items);
     assert.equal(next.status, "Pending");
+    assert.deepEqual(await wishlist(buyer), [{ id: data.id, product: null }]);
     assert.equal((await request(reviewPath, "GET")).meta.total, 0);
     assert.equal(await findReview(), undefined);
     assert.equal(next.revision, 5);
@@ -625,6 +656,7 @@ await runCommand(async ({ db, collections }) => {
     const accountAfter = await users.findOne({ _id: other.id });
     assert.deepEqual(accountAfter.cartProductIds, []);
     assert.deepEqual(accountAfter.wishlistProductIds, []);
+    assert.deepEqual(await wishlist(buyer), []);
     const purchase = await collections.orders.findOne({ _id: orderId });
     assert.equal(purchase.items[0].privateKey, original.file.key);
     assert.equal(purchase.items[0].fileVersion, 1);

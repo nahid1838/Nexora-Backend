@@ -4,6 +4,7 @@ import { verifyAdmin, verifySeller } from "../../middleware/requireRole.js";
 import { verifyToken } from "../../middleware/verifyToken.js";
 import { sellerUpload } from "./private-file.js";
 import { expectedRevision, productFilters, productId } from "./products.input.js";
+import { compareProducts } from "./selections.js";
 import { listProducts, productDetail } from "./products.read.js";
 import { archiveProduct, saveProduct } from "./products.write.js";
 import { catalog, catalogDetail } from "./products.catalog.js";
@@ -13,6 +14,7 @@ export const publicProductRoutes = Router();
 publicProductRoutes.get("/", async (request, response) => {
   response.json(await catalog("public", request.query));
 });
+publicProductRoutes.get("/compare", compareProducts);
 publicProductRoutes.get("/:id", async (request, response) => {
   response.json({ data: await catalogDetail("public", productId(request.params.id)) });
 });
