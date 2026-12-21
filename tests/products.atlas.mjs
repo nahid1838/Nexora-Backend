@@ -277,7 +277,17 @@ await runCommand(async ({ db, collections }) => {
     const confirmation = { fromCart: true, fingerprint: current.fingerprint, idempotencyKey: pendingKey };
     await assert.rejects(preparePendingOrder(actor, { ...confirmation, fingerprint: "0".repeat(64) }), { code: "QUOTE_CHANGED" });
     await assert.rejects(preparePendingOrder({ ...actor, sessionId: new ObjectId() }, confirmation), { code: "UNAUTHORIZED" });
-    const prepared = await preparePendingOrder(actor, confirmation);
+    const [prepared, replay] = await Promise.all([
+      preparePendingOrder(actor, confirmation), preparePendingOrder(actor, confirmation),
+    ]);
+    assert.deepEqual(replay, prepared);
+    assert.equal(await collections.orders.countDocuments({ buyerId: buyer.id, idempotencyKey: pendingKey }), 1);
+    await assert.rejects(preparePendingOrder(actor, { ...confirmation, fingerprint: "0".repeat(64) }),
+      { status: 409, code: "IDEMPOTENCY_CONFLICT" });
+    await assert.rejects(preparePendingOrder(actor, { ...direct, fingerprint: current.fingerprint, idempotencyKey: pendingKey }),
+      { code: "IDEMPOTENCY_CONFLICT" });
+    await assert.rejects(preparePendingOrder(actor, { ...direct, fingerprint: current.fingerprint, idempotencyKey: pendingKey + "-new" }),
+      { status: 409, code: "CHECKOUT_IN_PROGRESS" });
     assert.deepEqual(Object.keys(prepared).sort(), ["orderId", "status"]);
     const pendingFilter = { _id: new ObjectId(prepared.orderId), buyerId: buyer.id };
     const snapshot = await collections.orders.findOne(pendingFilter);
@@ -295,6 +305,9 @@ await runCommand(async ({ db, collections }) => {
     assert.equal((await cart())[0].status, "available");
     console.log("Verified private pending Stripe snapshots, stale quotes and expired sessions.");
     await request(cartPath, "DELETE", buyer, undefined, 204);
+    assert.deepEqual(await preparePendingOrder(actor, confirmation), prepared);
+    assert.deepEqual(await collections.orders.findOne(pendingFilter), snapshot);
+    await assert.rejects(preparePendingOrder({ ...actor, sessionId: new ObjectId() }, confirmation), { code: "UNAUTHORIZED" });
     await request(cartPath, "DELETE", buyer, undefined, 204);
     assert.deepEqual(await cart(), []);
     await add();
@@ -349,6 +362,7 @@ await runCommand(async ({ db, collections }) => {
     };
     try {
       await products.insertMany(variants);
+      await verifyCheckoutRaces(collections.orders, actor, quote, firstId, secondId, thirdId);
       await measureCatalog(products, {}, "recent");
       await measureCatalog(products, { searchTerms: { $all: ["icons"] } }, "recent");
       await measureCatalog(products, { categoryId: category._id, effectivePrice: { $gte: Long.fromNumber(7000) } }, "priceAsc");
@@ -454,6 +468,7 @@ await runCommand(async ({ db, collections }) => {
       request(path, "PATCH", seller, multipart({ revision: 4, name, discountPrice: "" }, true), [200, 409])));
     assert.deepEqual(race.map(r => r.status).sort(), [200, 409]);
     const next = await products.findOne(filter);
+    assert.deepEqual(await preparePendingOrder(actor, confirmation), prepared);
     assert.deepEqual((await collections.orders.findOne(pendingFilter)).items, snapshot.items);
     assert.equal(next.status, "Pending");
     assert.equal(await findReview(), undefined);
@@ -512,3 +527,40 @@ await runCommand(async ({ db, collections }) => {
     }
   }
 });
+
+async function verifyCheckoutRaces(orders, actor, quote, firstId, secondId, thirdId) {
+  const keys = Array.from({ length: 3 }, () => new ObjectId().toHexString());
+  const filter = { buyerId: actor.userId, idempotencyKey: { $in: keys } };
+  async function selection(productIds, idempotencyKey) {
+    const { data } = await quote({ productIds });
+    return { productIds, idempotencyKey, fingerprint: data.fingerprint };
+  }
+  try {
+    const left = await selection([firstId, secondId], keys[0]);
+    const right = await selection([secondId, thirdId], keys[1]);
+    const results = await Promise.allSettled([
+      preparePendingOrder(actor, left), preparePendingOrder(actor, right),
+    ]);
+    assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+    assert.equal(results.find(result => result.status === "rejected").reason.code, "CHECKOUT_IN_PROGRESS");
+    assert.equal(await orders.countDocuments(filter), 1);
+    const winner = results[0].status === "fulfilled" ? left : right;
+    const loser = winner === left ? right : left;
+    const stored = await orders.findOne(filter);
+    const reversed = { ...winner, productIds: [...winner.productIds].reverse() };
+    assert.equal((await preparePendingOrder(actor, reversed)).orderId, stored._id.toHexString());
+    await assert.rejects(preparePendingOrder(actor, { ...winner, productIds: loser.productIds }),
+      { code: "IDEMPOTENCY_CONFLICT" });
+    await orders.updateOne(filter, { $set: { status: "On hold", "payment.status": "Review" } });
+    await assert.rejects(preparePendingOrder(actor, loser), { code: "CHECKOUT_IN_PROGRESS" });
+    assert.equal((await preparePendingOrder(actor, winner)).status, "On hold");
+    await orders.updateOne(filter, { $set: { status: "Cancelled", "payment.status": "Cancelled" } });
+    assert.equal((await preparePendingOrder(actor, winner)).status, "Cancelled");
+    const retry = await preparePendingOrder(actor, { ...winner, idempotencyKey: keys[2] });
+    const replacement = await orders.findOne({ ...filter, _id: new ObjectId(retry.orderId) });
+    assert.notEqual(replacement.payment.tranId, stored.payment.tranId);
+    console.log("Verified concurrent checkout exclusion, replay, review holds and fresh retries after cancellation.");
+  } finally {
+    await orders.deleteMany(filter);
+  }
+}

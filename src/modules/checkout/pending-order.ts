@@ -30,6 +30,13 @@ export function splitAmount(amount: number) {
   return { commission: poisha(commission), net: poisha(amount - commission) };
 }
 
+// Keep the Step 13.04 fingerprint format. The quote already binds prices, currency and Buyer.
+function fingerprintFor(request: z.infer<typeof selection>, ids: ObjectId[]) {
+  const source = "fromCart" in request ? "cart" : "direct";
+  const productIds = ids.map(id => id.toHexString()).sort();
+  return createHash("sha256").update(JSON.stringify([source, request.fingerprint, productIds])).digest("hex");
+}
+
 // Internal preparation only. Payment initiation will own this call, never a standalone order route.
 export async function preparePendingOrder(actor: Identity, input: unknown) {
   const parsed = selection.safeParse(input);
@@ -42,12 +49,39 @@ export async function preparePendingOrder(actor: Identity, input: unknown) {
 
   return inTransaction(client, async session => {
     await checkSession(db, actor, session);
-    const buyer = await collections.users.findOne(
+    // Write before checking orders. Concurrent attempts by this Buyer must retry
+    // the transaction with a fresh snapshot after the first attempt commits.
+    const buyer = await collections.users.findOneAndUpdate(
       { _id: buyerId, role: "Buyer", status: "Active" },
-      { session, projection: { email: 1, cartProductIds: 1 } },
+      { $inc: { checkoutRevision: 1 } },
+      { session, returnDocument: "after", projection: { email: 1, cartProductIds: 1 } },
     );
     if (!buyer) throw new ApiError(403, "FORBIDDEN", "An active Buyer account is required.");
-    const ids = "fromCart" in request ? buyer.cartProductIds ?? [] : request.productIds.map(objectId);
+
+    // Recover a lost response before checking mutable prices, cart contents or ownership.
+    const previous = await collections.orders.findOne(
+      { buyerId, idempotencyKey: request.idempotencyKey },
+      { session, projection: { requestFingerprint: 1, status: 1, "items.productId": 1 } },
+    );
+    const ids = "fromCart" in request
+      ? previous?.items.map(line => line.productId) ?? buyer.cartProductIds ?? []
+      : request.productIds.map(objectId);
+    const requestFingerprint = fingerprintFor(request, ids);
+    if (previous) {
+      if (previous.requestFingerprint !== requestFingerprint) {
+        throw new ApiError(409, "IDEMPOTENCY_CONFLICT", "This checkout key belongs to a different selection.");
+      }
+      return { orderId: previous._id.toHexString(), status: previous.status };
+    }
+
+    // Never infer that an unresolved payment failed from its age or a browser timeout.
+    const overlap = await collections.orders.findOne({
+      buyerId, status: { $in: ["Pending", "On hold"] }, "items.productId": { $in: ids },
+    }, { session, projection: { _id: 1 } });
+    if (overlap) {
+      throw new ApiError(409, "CHECKOUT_IN_PROGRESS", "A selected product is already in an unresolved checkout.");
+    }
+
     const items = await cartItems(buyerId, ids, session);
     const quote = quoteItems(buyerId.toHexString(), items, request.fingerprint);
 
@@ -65,9 +99,6 @@ export async function preparePendingOrder(actor: Identity, input: unknown) {
         discount: poisha(line.discount), paidAmount: poisha(line.amount), ...splitAmount(line.amount),
       };
     });
-    const source = "fromCart" in request ? "cart" : "direct";
-    const requestFingerprint = createHash("sha256")
-      .update(JSON.stringify([source, quote.fingerprint, quote.lines.map(line => line.id).sort()])).digest("hex");
     const now = new Date();
     const order: Order = {
       _id: orderId, buyerId, buyerEmailSnapshot: buyer.email, items: lines,
