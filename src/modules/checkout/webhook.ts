@@ -6,6 +6,7 @@ import type { Order } from "../../database/types.js";
 import { moneyToNumber, objectId } from "../../database/values.js";
 import { ApiError } from "../../shared/errors/ApiError.js";
 import { testStripe } from "./stripe.js";
+import { holdOrder, matchesSession, settleOrder } from "./settlement.js";
 
 const supported = new Set([
   "checkout.session.completed", "checkout.session.expired",
@@ -34,23 +35,20 @@ export function verifyEvent(body: unknown, signature?: string) {
   return event;
 }
 
-// Only a current Stripe read can close a checkout. Paid evidence awaits Step 13.08.
+// Only a current Stripe read can close a checkout.
 export function classifySession(order: Order, session: Stripe.Checkout.Session, eventType?: string) {
   const id = order._id.toHexString();
   const amount = moneyToNumber(order.total);
-  if (session.livemode !== false || session.mode !== "payment" || session.currency !== "bdt"
-    || session.amount_total !== amount || session.client_reference_id !== id
-    || session.metadata?.orderId !== id || order.payment.gateway !== "Stripe"
-    || (order.payment.checkoutSessionId && session.id !== order.payment.checkoutSessionId)) {
+  if (!matchesSession(order, session) || order.payment.gateway !== "Stripe") {
     throw retryLater();
   }
+  if (session.payment_status === "paid") return "awaiting_settlement";
   const intent = session.payment_intent;
   if (typeof intent === "string" || (intent && (intent.livemode !== false || intent.currency !== "bdt"
     || intent.amount !== amount || intent.metadata.orderId !== id))
     || (order.payment.paymentIntentId && order.payment.paymentIntentId !== intent?.id)) {
     throw retryLater();
   }
-  if (session.payment_status === "paid" && session.status === "complete") return "awaiting_settlement";
   if (session.payment_status !== "unpaid" || intent?.amount_received) throw retryLater();
   if (session.status === "expired" && (!intent || intent.status === "canceled")) return "expired";
   if (session.status === "open") return "open";
@@ -62,15 +60,23 @@ export function classifySession(order: Order, session: Stripe.Checkout.Session, 
   return "processing";
 }
 
-async function reconcile(order: Order, sessionId: string, event?: Stripe.Event) {
-  if (order.status !== "Pending" || order.payment.gateway !== "Stripe"
-    || order.payment.status !== "Pending" || (event && order.payment.processedEventIds?.includes(event.id))) return;
+export async function reconcile(order: Order, sessionId: string, event?: Stripe.Event) {
+  if (order.payment.gateway !== "Stripe" || order.status === "Completed" || order.status === "On hold") return;
+  if (order.status !== "Pending" && !event) return;
+  if (event && order.payment.processedEventIds?.includes(event.id)
+    && order.payment.validationStatus !== "awaiting_settlement") return;
   const stripe = testStripe();
   const session = await stripe.checkout.sessions.retrieve(sessionId, {
     expand: ["payment_intent"],
   }).catch(() => { throw retryLater(); });
   if (session.id !== sessionId || (event && session.status === "open")) throw retryLater();
+  if (!matchesSession(order, session)) return holdOrder(order._id, "SESSION_MISMATCH");
   const result = classifySession(order, session, event?.type);
+  if (result === "awaiting_settlement") {
+    return settleOrder(order._id, session, event?.id);
+  }
+  if (order.status !== "Pending") return;
+  if (order.payment.validationStatus === "awaiting_settlement") throw retryLater();
   const terminal = result === "expired" ? "Cancelled" : result === "failed" ? "Failed" : undefined;
   const now = new Date();
   const { collections } = await getDatabase();
@@ -79,7 +85,7 @@ async function reconcile(order: Order, sessionId: string, event?: Stripe.Event) 
     _id: order._id, status: "Pending", "payment.gateway": "Stripe", "payment.status": "Pending",
     $or: [{ "payment.checkoutSessionId": sessionId }, { "payment.checkoutSessionId": { $exists: false } }],
     ...(event && { "payment.processedEventIds": { $ne: event.id } }),
-    ...(result !== "awaiting_settlement" && { "payment.validationStatus": { $ne: "awaiting_settlement" } }),
+    "payment.validationStatus": { $ne: "awaiting_settlement" },
   }, {
     $set: {
       "payment.checkoutSessionId": sessionId, "payment.lastCheckedAt": now,

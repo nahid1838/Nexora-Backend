@@ -6,6 +6,7 @@ import { Long, ObjectId } from "mongodb";
 import Stripe from "stripe";
 import { app } from "../src/app.ts";
 import { classifySession, verifyEvent } from "../src/modules/checkout/webhook.ts";
+import { verifiedIntent } from "../src/modules/checkout/settlement.ts";
 
 const secret = "whsec_" + randomBytes(32).toString("hex");
 const sign = (payload, timestamp) => Stripe.webhooks.generateTestHeaderString({ payload, secret, timestamp });
@@ -34,7 +35,7 @@ test("signed webhook uses raw bytes and rejects altered, expired, live or missin
 });
 
 const order = {
-  _id: new ObjectId(), total: Long.fromNumber(8500),
+  _id: new ObjectId(), currency: "BDT", total: Long.fromNumber(8500),
   payment: { gateway: "Stripe", checkoutSessionId: "cs_test_example" },
 };
 const id = order._id.toHexString();
@@ -57,11 +58,27 @@ test("only confirmed terminal evidence releases the pending attempt", () => {
   assert.throws(() => classifySession(order, session, "checkout.session.async_payment_succeeded"), { status: 503 });
 });
 
-test("paid evidence never fulfills an order or regresses on a stale failure event", () => {
+test("a stale failure event cannot override current paid evidence", () => {
   const paid = { ...session, payment_status: "paid" };
   assert.equal(classifySession(order, paid, failed), "awaiting_settlement");
   for (const change of [{ id: "cs_test_other" }, { amount_total: 20 }, { currency: "usd" },
-    { livemode: true }, { metadata: {} }, { payment_intent: { ...session.payment_intent, amount: 10 } }]) {
+    { livemode: true }, { metadata: {} }]) {
     assert.throws(() => classifySession(order, { ...paid, ...change }), { status: 503 });
   }
+});
+
+test("settlement requires the exact expanded, succeeded BDT intent for this order", () => {
+  const intent = { ...session.payment_intent, status: "succeeded", amount_received: 8500, id: "pi_test" };
+  const paid = { ...session, payment_status: "paid", payment_intent: intent };
+  assert.equal(verifiedIntent(order, paid), intent.id);
+  for (const change of [{ status: "open" }, { currency: "usd" }, { payment_status: "unpaid" },
+    { amount_total: 8501 }, { id: "cs_test_different" }, { client_reference_id: "other" }, { livemode: true }]) {
+    assert.throws(() => verifiedIntent(order, { ...paid, ...change }), /SESSION_MISMATCH/);
+  }
+  for (const change of [{ amount_received: 8499 }, { amount: 8600 }, { currency: "usd" },
+    { metadata: {} }, { status: "requires_capture" }, { livemode: true }, { id: "wrong" }]) {
+    assert.throws(() => verifiedIntent(order, { ...paid, payment_intent: { ...intent, ...change } }), /INTENT_MISMATCH/);
+  }
+  assert.throws(() => verifiedIntent({ ...order, payment: { ...order.payment, paymentIntentId: "pi_other" } }, paid));
+  assert.throws(() => verifiedIntent(order, { ...paid, payment_intent: intent.id }), { status: 503 });
 });

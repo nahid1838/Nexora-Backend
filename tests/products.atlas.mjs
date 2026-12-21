@@ -5,6 +5,7 @@ import express from "express";
 import { Long, ObjectId } from "mongodb";
 import { app } from "../src/app.ts";
 import { preparePendingOrder } from "../src/modules/checkout/pending-order.ts";
+import { verifySettlement } from "./settlement.atlas.mjs";
 import { catalogPipeline } from "../src/modules/products/products.catalog.ts";
 import { env } from "../src/config/env.ts";
 import { runCommand } from "../src/database/command.ts";
@@ -381,6 +382,7 @@ await runCommand(async ({ db, collections }) => {
     await request("/products?sort=priceAsc&pageSize=51", "GET", null, undefined, 400);
     // Keep identical sort keys on two listings and reverse the regular vs discounted prices.
     const sample = await products.findOne(filter);
+    await verifySettlement(collections, snapshot, sample, other.id);
     const variants = [7200, 7200, 9000].map((price, index) => ({
       ...sample, _id: new ObjectId(), regular: Long.fromNumber(index === 2 ? 9500 : 12000),
       effectivePrice: Long.fromNumber(price), discountPrice: Long.fromNumber(price),
