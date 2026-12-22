@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { Long, ObjectId } from "mongodb";
 import { settleOrder } from "../src/modules/checkout/settlement.ts";
+import { sellerAnalytics, sellerPipeline } from "../src/modules/dashboard/seller-analytics.ts";
+import { registrationMonths } from "../src/modules/dashboard/dashboard.service.ts";
 
 const money = Long.fromNumber;
 const key = () => new ObjectId().toHexString();
@@ -68,6 +70,25 @@ export async function verifySettlement({ users, products, orders }, snapshot, pr
     assert.equal((await orders.findOne({ _id: conflict._id })).payment.status, "Review");
     assert.equal(await products.countDocuments({ _id: { $in: ids }, totalSales: 1 }), 2);
     assert.deepEqual(await orders.findOne({ _id }), paid);
+    const months = registrationMonths(paid.paidAt);
+    for (const [index, item] of items.entries()) {
+      const stats = await sellerAnalytics({ orders }, item.sellerId, months);
+      const amounts = index ? { units: 1, gross: 1005, commission: 101, net: 904 }
+        : { units: 1, gross: 1000, commission: 100, net: 900 };
+      assert.deepEqual(stats.monthly.at(-1), { month: months.at(-1), ...amounts });
+      assert.equal(stats.monthly[0].units, 0);
+      assert.equal(stats.bestSellers.length, 1);
+      assert.equal(stats.bestSellers[0].productId, String(item.productId));
+      assert.equal(stats.units, 1);
+      assert.equal(stats.net, amounts.net);
+      assert.equal(stats.averageRating, null);
+      assert.doesNotMatch(JSON.stringify(stats), /privateKey|buyerId|Email|paymentIntentId|checkoutSessionId/);
+    }
+    const plan = await orders.aggregate(sellerPipeline(first.sellerId, months)).explain("executionStats");
+    const cursor = plan.stages?.[0]?.$cursor ?? plan;
+    const indexes = JSON.stringify(cursor.queryPlanner?.winningPlan).match(/"indexName":"[^"]+"/g);
+    console.log("Seller analytics", indexes ?? "no index reported",
+      cursor.executionStats?.totalKeysExamined, "keys", cursor.executionStats?.totalDocsExamined, "documents");
     console.log("Verified settlement rollback, concurrent replay, mixed sellers, cart retention and duplicate license review.");
   } finally {
     await orders.deleteMany({ _id: { $in: created } });

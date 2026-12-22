@@ -108,6 +108,12 @@ await runCommand(async ({ db, collections }) => {
       assert.deepEqual(result.data.products, { total: status ? 1 : 0, counts });
     }
     await checkCounts();
+    const analytics = async account => (await request(sellerDashboard + "?sellerId=" + seller.id, "GET", account)).data.analytics;
+    const emptyStats = await analytics(seller);
+    assert.equal(emptyStats.monthly.length, 6);
+    assert.equal(emptyStats.units, 0);
+    assert.equal(emptyStats.averageRating, null);
+    assert.deepEqual(emptyStats.recentSales, []);
     await request(dashboard, "GET", null, undefined, 401);
     await request(dashboard, "GET", buyer, undefined, 403);
     await request(dashboard, "GET", seller, undefined, 403);
@@ -585,6 +591,16 @@ await runCommand(async ({ db, collections }) => {
       });
       const secondReview = await request(reviewPath, "POST", outsider, { ...feedback, rating: 2 }, 201);
       assert.equal((await products.findOne(filter)).averageRating, 3.5);
+      const metrics = await analytics(seller);
+      assert.equal(metrics.averageRating, 3.5);
+      assert.equal(metrics.reviewCount, 2);
+      assert.equal(metrics.recentReviews.length, 2);
+      assert.equal(metrics.bestSellers[0].units, 2);
+      assert.equal(metrics.bestSellers[0].averageRating, 3.5);
+      assert.equal(metrics.gross, 17000);
+      assert.equal(metrics.net, 15300);
+      assert.equal(metrics.commission, 1700);
+      assert.deepEqual(await analytics(other), emptyStats);
       assert.equal((await products.findOne(filter)).ratingCount, 2);
       await request("/reviews/" + secondReview.data.id, "DELETE", outsider, undefined, 204);
     } finally {
@@ -595,6 +611,7 @@ await runCommand(async ({ db, collections }) => {
     const unrated = await products.findOne(filter);
     assert.equal(unrated.ratingCount, 0);
     assert.equal(unrated.averageRating, undefined);
+    assert.equal((await analytics(seller)).reviewCount, 0);
     assert.equal((await request(reviewPath, "GET")).meta.total, 0);
     await collections.reviews.updateOne(review, {
       $set: { status: "Moderated", moderatedBy: admin.id, moderatedAt: new Date(), moderationReason: "Test" },
@@ -652,6 +669,8 @@ await runCommand(async ({ db, collections }) => {
     await checkCounts();
     console.log("Verified Seller dashboard role, ownership and status counts through deletion.");
     assert.equal(removed.totalProducts, before.totalProducts);
+    assert.equal((await analytics(seller)).units, 1);
+    console.log("Verified Seller analytics, private sales, review recalculation and historical earnings.");
     assert.equal(removed.pendingProducts, before.pendingProducts);
     const accountAfter = await users.findOne({ _id: other.id });
     assert.deepEqual(accountAfter.cartProductIds, []);

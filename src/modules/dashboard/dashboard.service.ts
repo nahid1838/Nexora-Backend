@@ -4,6 +4,7 @@ import type { Product, User } from "../../database/types.js";
 import { ApiError } from "../../shared/errors/ApiError.js";
 import { findOwnApplication } from "../applications/applications.repository.js";
 import { buyerActivity } from "./buyer-activity.js";
+import { sellerAnalytics } from "./seller-analytics.js";
 
 export async function buyerOverview(buyerId: ObjectId) {
   const { collections } = await getDatabase();
@@ -27,23 +28,26 @@ export async function buyerOverview(buyerId: ObjectId) {
 export async function sellerOverview(sellerId: ObjectId) {
   const { collections } = await getDatabase();
   // Match the Seller's full inventory, including archived listings, in one query.
-  const rows = await collections.products.aggregate<{ _id: Product["status"]; count: number }>([
+  const inventory = collections.products.aggregate<{ _id: Product["status"]; count: number }>([
     { $match: { sellerId, deletedAt: { $exists: false } } },
     { $group: { _id: "$status", count: { $sum: 1 } } },
   ]).toArray();
 
+  const [rows, analytics] = await Promise.all([
+    inventory, sellerAnalytics(collections, sellerId, registrationMonths(new Date())),
+  ]);
   const counts = { Approved: 0, Pending: 0, Rejected: 0, Archived: 0 };
   let total = 0;
   for (const row of rows) {
     counts[row._id] = row.count;
     total += row.count;
   }
-  return { products: { total, counts } };
+  return { products: { total, counts }, analytics };
 }
 
 const timeZone = "Asia/Dhaka";
 
-// Use the same calendar months for every Admin, including around New Year.
+// Both dashboards use the same six calendar months, including around New Year.
 export function registrationMonths(now: Date) {
   const parts = new Intl.DateTimeFormat("en", { timeZone, year: "numeric", month: "numeric" }).formatToParts(now);
   const year = Number(parts.find(part => part.type === "year")?.value);
