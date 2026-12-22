@@ -1,6 +1,12 @@
 # Nexora API
 
-Express and TypeScript backend for the Nexora digital marketplace. Phase 01 provides a health endpoint independent of the website and database. No public deployment yet.
+Express and TypeScript backend for the Nexora digital marketplace.
+
+## Vercel
+
+Vercel imports the default Express handler from `src/app.ts`. Local development uses the listener in `src/server.ts`. Set `SITE_ORIGIN` and `BETTER_AUTH_URL` to the same HTTPS frontend origin without a path or trailing slash. Keep secrets in the server project's environment settings. Use the stable backend domain for the frontend's `API_ORIGIN` and Stripe's `/api/payments/webhook` endpoint.
+
+After deploying the updated source, check `/api/health` for HTTP 200 and then `/api/health/ready` for database connectivity. Verify login through the frontend proxy and Stripe test webhook delivery separately.
 
 ## Start locally
 

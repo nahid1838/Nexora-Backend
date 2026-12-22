@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import test from "node:test";
-import { app } from "../src/app.ts";
+import handler, { app } from "../src/app.ts";
 
-test("GET /api/health works without a database", async (t) => {
-  const server = app.listen(0, "127.0.0.1");
+test("Vercel default handler serves GET /api/health without a database", async (t) => {
+  assert.equal(typeof handler, "function");
+  assert.equal(handler, app);
+  const server = handler.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => server.close());
 

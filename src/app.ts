@@ -56,3 +56,6 @@ app.use((_request, _response, next) => {
   next(new ApiError(404, "NOT_FOUND", "Route not found."));
 });
 app.use(errorHandler);
+
+// Vercel loads this module directly. The local listener uses the named export.
+export default app;
