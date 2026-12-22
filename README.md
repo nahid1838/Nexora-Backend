@@ -8,6 +8,14 @@ Vercel imports the default Express handler from `src/app.ts`. Local development 
 
 After deploying the updated source, check `/api/health` for HTTP 200 and then `/api/health/ready` for database connectivity. Verify login through the frontend proxy and Stripe test webhook delivery separately.
 
+### Large product ZIPs
+
+Keep the existing Supabase product bucket private. Set its maximum file size to exactly 5 MiB (5,242,880 bytes). If MIME restrictions are enabled, allow application/zip. No new environment variables or browser credentials are needed.
+
+For files over 4 MiB through 5 MiB the browser requests a seller-only upload URL, sends the ZIP to Supabase and submits the temporary ID with the listing. Express reads the temporary file, removes it, validates the archive and saves a separate private copy. Unfinished submissions may leave temporary files. Review abandoned objects under `staging/` after the upload window, keeping all permanent `products/` files intact. Never log signed URLs.
+
+Release the backend first. Verify a large valid ZIP on create and replacement, a metadata-only edit, a rejected corrupt ZIP, and an authorized buyer download. Smaller files retain the existing multipart flow.
+
 ## Start locally
 
 Use Node.js 24 and npm 11. The local baseline is Node 24.18.1 with npm 11.16.0. Run these commands from this repository in PowerShell.

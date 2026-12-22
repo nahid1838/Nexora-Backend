@@ -56,7 +56,9 @@ async function inspectArchive(bytes: Buffer) {
   }
 }
 
-export async function validateZip(file: Express.Multer.File) {
+export type ZipUpload = Pick<Express.Multer.File, "originalname" | "mimetype" | "buffer">;
+
+export async function validateZip(file: ZipUpload) {
   if (file.buffer.length > zipPolicy.maxBytes) throw new ApiError(413, "FILE_TOO_LARGE", "ZIP exceeds 5 MiB.");
   const metadata = parseProductFile({
     filename: file.originalname, mime: file.mimetype, bytes: file.buffer.length,

@@ -7,6 +7,7 @@ import type { privateStorage } from "../../integrations/storage/supabase.js";
 import { ApiError } from "../../shared/errors/ApiError.js";
 import { checkSession, type Identity } from "../users/users.service.js";
 import { savePrivateFile } from "./private-file.js";
+import type { ZipUpload } from "./zip.js";
 import { expectedRevision, productInput, searchTerms } from "./products.input.js";
 import { ownProduct, sellerView } from "./products.read.js";
 import { activeCategory } from "./products.service.js";
@@ -37,7 +38,7 @@ function writable(product: Product, revision: number) {
 }
 
 export async function saveProduct(
-  actor: Identity, body: Record<string, unknown>, upload: Express.Multer.File | undefined,
+  actor: Identity, body: Record<string, unknown>, upload: ZipUpload | undefined,
   connect: typeof privateStorage, id?: ObjectId,
 ) {
   const current = id ? await ownProduct(actor.userId, id) : undefined;

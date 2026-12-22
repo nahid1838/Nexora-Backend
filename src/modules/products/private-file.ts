@@ -9,7 +9,7 @@ import { verifySeller } from "../../middleware/requireRole.js";
 import { requestLimit } from "../../middleware/rateLimit.js";
 import { verifyToken } from "../../middleware/verifyToken.js";
 import { ApiError } from "../../shared/errors/ApiError.js";
-import { validateZip, zipPolicy } from "./zip.js";
+import { validateZip, zipPolicy, type ZipUpload } from "./zip.js";
 
 // Mount on the product write routes in 07.04. Only authenticated Sellers can parse a ZIP.
 const receive = multer({
@@ -36,7 +36,7 @@ export const sellerUpload = [requestLimit(12), verifyToken, verifySeller, readFi
 export async function savePrivateFile<T>(
   db: Marketplace,
   sellerId: ObjectId,
-  file: Express.Multer.File,
+  file: ZipUpload,
   version: number,
   saveMetadata: (metadata: Product["file"]) => Promise<T>,
   connect = privateStorage,

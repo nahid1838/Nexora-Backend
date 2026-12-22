@@ -4,6 +4,7 @@ import { ObjectId } from "mongodb";
 import { privateStorage } from "../src/integrations/storage/supabase.ts";
 import { validateZip, zipPolicy } from "../src/modules/products/zip.ts";
 import { savePrivateFile, signedDownload } from "../src/modules/products/private-file.ts";
+import { beginUpload, takeUpload } from "../src/modules/products/staged-upload.ts";
 
 // Three tiny in-memory ZIP fixtures containing "Test data" under different names.
 const valid = Buffer.from("UEsDBBQAAAAIALaxk10RLPlRCwAAAAkAAAAJAAAAaGVsbG8udHh0C0ktLlFISSxJBABQSwECFAAUAAAACAC2sZNdESz5UQsAAAAJAAAACQAAAAAAAAAAAAAAAAAAAAAAaGVsbG8udHh0UEsFBgAAAAABAAEANwAAADIAAAAAAA==", "base64");
@@ -43,10 +44,37 @@ test("Supabase requires settings and a confirmed private bucket before writing o
     assert.equal(new Headers(init.headers).get("x-upsert"), "false");
     return reply({ Key: "private/sample.zip" });
   });
+  await assert.rejects(storage.signUpload("sample.zip", zipPolicy.maxBytes), { code: "UPLOAD_LIMIT_REQUIRED" });
   await storage.put("sample.zip", valid);
   assert.match(await storage.sign("sample.zip"), /object\/sign\/private\/sample.zip/);
   await storage.remove("sample.zip");
   assert.equal(calls.length, 4);
+});
+
+test("direct uploads use seller-specific staging and return bytes for ZIP validation", async () => {
+  const seller = new ObjectId();
+  let key;
+  let removed;
+  const connect = async () => ({
+    signUpload(path, limit) {
+      assert.equal(limit, zipPolicy.maxBytes);
+      key = path;
+      return "https://fixture.example/signed";
+    },
+    readUpload(path) {
+      if (path !== key) throw new Error("missing");
+      return valid;
+    },
+    remove(path) { removed = path; },
+  });
+  const { uploadId } = await beginUpload(seller, connect);
+  assert.equal(key, "staging/" + seller + "/" + uploadId + ".zip");
+  await assert.rejects(takeUpload(seller, "../x", connect), { status: 422 });
+  await assert.rejects(takeUpload(new ObjectId(), uploadId, connect), /missing/);
+  assert.equal(removed, undefined);
+  const staged = await takeUpload(seller, uploadId, connect);
+  assert.deepEqual(await validateZip(staged), { bytes: valid.length, type: "zip" });
+  assert.equal(removed, key);
 });
 
 const sellerId = new ObjectId();
