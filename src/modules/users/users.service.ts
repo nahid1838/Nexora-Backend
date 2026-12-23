@@ -5,6 +5,7 @@ import { objectId } from "../../database/values.js";
 import { ApiError } from "../../shared/errors/ApiError.js";
 import type { AccessEdit, ProfileEdit, SellerProfileEdit } from "./users.schema.js";
 import { searchTerms } from "../products/products.input.js";
+import { updateRating } from "../reviews/ratings.js";
 
 type Database = Awaited<ReturnType<typeof getDatabase>>;
 export interface Identity {
@@ -92,7 +93,7 @@ export async function changeAccess(actor: Identity, targetId: unknown, edit: Acc
   }
   const _id = objectId(targetId);
   const { client, db, collections } = await getDatabase();
-  const { users, sellerApplications } = collections;
+  const { users, sellerApplications, reviews } = collections;
   return inTransaction(client, async session => {
     await checkSession(db, actor, session);
     // Write the actor too. A concurrent demotion must cause a retry before granting access.
@@ -131,6 +132,14 @@ export async function changeAccess(actor: Identity, targetId: unknown, edit: Acc
       { $set: { role, status, updatedAt: now, ...audit } }, { session });
     if (!result.matchedCount) throw new ApiError(409, "STALE_ACCESS", "Reload this account.");
     await db.collection("session").deleteMany({ userId: _id }, { session });
+    // Blocking or restoring an author changes which of its reviews are visible,
+    // so refresh every product rating that author feeds in the same change.
+    if (status !== target.status) {
+      const rated = await reviews.find(
+        { buyerId: _id, status: "Visible" }, { session, projection: { productId: 1 } },
+      ).toArray();
+      for (const review of rated) await updateRating(collections, review.productId, session);
+    }
     return { id: _id.toHexString(), role, status };
   });
 }

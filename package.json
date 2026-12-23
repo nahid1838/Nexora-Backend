@@ -9,6 +9,7 @@
     "applications:verify": "node --env-file-if-exists=.env --import tsx tests/applications.atlas.mjs",
     "security:verify": "node --env-file-if-exists=.env --import tsx tests/security.atlas.mjs",
     "seller-sales:verify": "node --env-file-if-exists=.env --import tsx tests/seller-sales.atlas.mjs",
+    "seller-reviews:verify": "node --env-file-if-exists=.env --import tsx tests/seller-reviews.atlas.mjs",
     "auth:setup": "node --env-file-if-exists=.env --import tsx src/database/auth-indexes.ts auth-indexes",
     "auth:verify": "node --env-file-if-exists=.env --import tsx tests/auth.atlas.mjs",
     "db:setup": "node --env-file-if-exists=.env --import tsx src/database/command.ts setup",

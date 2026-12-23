@@ -1,9 +1,9 @@
-import { MongoServerError, ObjectId, type ClientSession } from "mongodb";
+import { MongoServerError, ObjectId } from "mongodb";
 import { getDatabase } from "../../database/client.js";
-import type { Marketplace } from "../../database/collections.js";
 import { inTransaction } from "../../database/transactions.js";
 import { ApiError } from "../../shared/errors/ApiError.js";
 import { checkSession, type Identity } from "../users/users.service.js";
+import { updateRating } from "./ratings.js";
 
 type Feedback = { rating: number; comment: string };
 type Action =
@@ -12,19 +12,6 @@ type Action =
   | { kind: "delete"; reviewId: ObjectId };
 
 const duplicate = () => new ApiError(409, "ALREADY_REVIEWED", "You already reviewed this product. Edit your review instead.");
-
-async function updateRating(db: Marketplace, productId: ObjectId, session: ClientSession) {
-  const stats = await db.reviews.aggregate<{ ratingCount: number; averageRating: number }>([
-    { $match: { productId, status: "Visible" } },
-    { $group: { _id: null, ratingCount: { $sum: 1 }, averageRating: { $avg: "$rating" } } },
-  ], { session }).next();
-  // Unrated products have no averageRating field.
-  const update = stats
-    ? { $set: { ratingCount: stats.ratingCount, averageRating: stats.averageRating } }
-    : { $set: { ratingCount: 0 }, $unset: { averageRating: "" as const } };
-  const result = await db.products.updateOne({ _id: productId }, update, { session });
-  if (!result.matchedCount) throw new ApiError(404, "NOT_FOUND", "Product unavailable.");
-}
 
 export async function writeReview(actor: Identity, action: Action) {
   const { client, db, collections } = await getDatabase();

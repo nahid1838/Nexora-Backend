@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { randomBytes } from "node:crypto";
 import { Long, ObjectId } from "mongodb";
 import { app } from "../src/app.ts";
-import { env } from "../src/config/env.ts";
+import { env, readDatabaseEnv } from "../src/config/env.ts";
 import { runCommand } from "../src/database/command.ts";
 import { missingIndexes, seedCategories } from "../src/database/setup.ts";
 import { validators } from "../src/database/validators.ts";
@@ -12,6 +12,12 @@ import { salesPipeline } from "../src/modules/dashboard/seller-sales.ts";
 
 const dhakaMonth = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dhaka", year: "numeric", month: "2-digit" });
 const monthOf = date => dhakaMonth.format(date);
+
+// These checks insert fixture documents, so they may only ever run against the
+// isolated test database, never against nexora_dev or production.
+if (readDatabaseEnv(process.env).name !== "nexora_test") {
+  throw new Error("Run the Seller fixture checks with MONGODB_DB_NAME=nexora_test.");
+}
 
 // Isolated fixture checks for GET /dashboard/seller/sales, /earnings and /earnings/transactions.
 await runCommand(async ({ db, collections }) => {
@@ -37,11 +43,13 @@ await runCommand(async ({ db, collections }) => {
     if (auth.cookie) headers.cookie = auth.cookie;
     if (auth.token) headers.authorization = "Bearer " + auth.token;
     const response = await fetch(base + path, { method, headers, body: JSON.stringify(body) });
+    const text = await response.text();
     if (![expected].flat().includes(response.status)) {
+      // Log the route and status only; response bodies may hold private data.
       console.error(path.replace(/[0-9a-f]{24}/g, ":id"), response.status);
       throw new Error("Unexpected status");
     }
-    return { status: response.status, body: await response.json(), headers: response.headers, cookies: response.headers.getSetCookie() };
+    return { status: response.status, body: JSON.parse(text), headers: response.headers, cookies: response.headers.getSetCookie() };
   }
 
   // Only the generated fixture may receive a role other than Buyer.
@@ -304,13 +312,18 @@ await runCommand(async ({ db, collections }) => {
     console.error("Seller reporting check failed", error.name, error.stack?.match(/seller-sales\.atlas\.mjs:\d+/)?.[0]);
     throw error;
   } finally {
-    server.close();
-    await orders.deleteMany({ _id: { $in: orderIds } });
-    await products.deleteMany({ _id: { $in: productIds } });
-    for (const user of await users.find({ email: { $in: emails } }).toArray()) {
-      await db.collection("session").deleteMany({ userId: user._id });
-      await db.collection("account").deleteMany({ userId: user._id });
-      await users.deleteOne({ _id: user._id, email: user.email });
+    // Fixture data goes first, so a shutdown error can never leave rows behind.
+    try {
+      await orders.deleteMany({ _id: { $in: orderIds } });
+      await products.deleteMany({ _id: { $in: productIds } });
+      for (const user of await users.find({ email: { $in: emails } }).toArray()) {
+        await db.collection("session").deleteMany({ userId: user._id });
+        await db.collection("account").deleteMany({ userId: user._id });
+        await users.deleteOne({ _id: user._id, email: user.email });
+      }
+    } finally {
+      server.closeAllConnections?.();
+      server.close();
     }
   }
 });

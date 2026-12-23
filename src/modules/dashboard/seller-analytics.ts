@@ -34,9 +34,16 @@ export function sellerPipeline(sellerId: ObjectId, months: string[]): Document[]
       from: "reviews", localField: "items.productId", foreignField: "productId", as: "feedback",
       let: { buyer: "$buyerId", order: "$_id" },
       pipeline: [
-        { $match: { status: "Visible", $expr: { $and: [
+        { $match: { status: "Visible", deletedAt: { $exists: false }, $expr: { $and: [
           { $eq: ["$buyerId", "$$buyer"] }, { $eq: ["$orderId", "$$order"] },
         ] } } },
+        // A blocked author has no visible identity anywhere, so the count, the
+        // average and the recent list must drop the review with the pages.
+        { $lookup: {
+          from: "users", localField: "buyerId", foreignField: "_id",
+          pipeline: [{ $match: { status: "Active" } }, { $project: { _id: 1 } }], as: "author",
+        } },
+        { $unwind: "$author" },
         { $project: { rating: 1, comment: 1, createdAt: 1 } },
       ],
     } },
