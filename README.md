@@ -1,116 +1,356 @@
-# Nexora API
+# Nexora Server — Backend API
 
-Express and TypeScript backend for the Nexora digital marketplace.
+Backend API for **Nexora — Digital Product Marketplace**, built with **Express 5**, **TypeScript**, and **MongoDB** (native driver).
 
-## Vercel
+Nexora is a multi-vendor marketplace where independent creators publish and sell digital products and customers discover, purchase, and securely download them. This service owns authentication verification, role-based authorization, catalog search, cart and checkout, Stripe payment settlement, private file delivery, reviews, dashboards, analytics, and AI-powered product recommendations.
 
-Vercel imports the default Express handler from `src/app.ts`. Local development uses the listener in `src/server.ts`. Set `SITE_ORIGIN` and `BETTER_AUTH_URL` to the same HTTPS frontend origin without a path or trailing slash. Keep secrets in the server project's environment settings. Use the stable backend domain for the frontend's `API_ORIGIN` and Stripe's `/api/payments/webhook` endpoint.
+- **Frontend repository:** <https://github.com/nahid1838/Nexora-Frontend>
+- **Parent workspace README:** project overview, assignment details, and combined setup instructions live in the root `README.md` of the assignment workspace.
 
-After deploying the updated source, check `/api/health` for HTTP 200 and then `/api/health/ready` for database connectivity. Verify login through the frontend proxy and Stripe test webhook delivery separately.
+## Backend Architecture
 
-### Large product ZIPs
+The server follows a modular pattern. Each business capability lives in its own module:
 
-Keep the existing Supabase product bucket private. Set its maximum file size to exactly 5 MiB (5,242,880 bytes). If MIME restrictions are enabled, allow application/zip. No new environment variables or browser credentials are needed.
-
-For files over 4 MiB through 5 MiB the browser requests a seller-only upload URL, sends the ZIP to Supabase and submits the temporary ID with the listing. Express reads the temporary file, removes it, validates the archive and saves a separate private copy. Unfinished submissions may leave temporary files. Review abandoned objects under `staging/` after the upload window, keeping all permanent `products/` files intact. Never log signed URLs.
-
-Release the backend first. Verify a large valid ZIP on create and replacement, a metadata-only edit, a rejected corrupt ZIP, and an authorized buyer download. Smaller files retain the existing multipart flow.
-
-## Start locally
-
-Use Node.js 24 and npm 11. The local baseline is Node 24.18.1 with npm 11.16.0. Run these commands from this repository in PowerShell.
-
-```powershell
-npm.cmd ci
-npm.cmd run dev
+```text
+Request
+  └─▶ Express app (src/app.ts)
+        ├─▶ Global middleware: request ID, origin check, rate limits, JSON body limit
+        ├─▶ Route module (for example modules/products/products.routes.ts)
+        │     ├─▶ Authentication middleware: verifyToken, then verifyBuyer / verifySeller / verifyAdmin
+        │     ├─▶ Input validation (Zod schemas / input readers)
+        │     ├─▶ Service / domain logic (ownership checks, pricing, moderation rules)
+        │     ├─▶ Repository / database access through getDatabase()
+        │     └─▶ Integration adapters (Stripe, Supabase Storage, ImgBB, Gemini)
+        └─▶ Central error handler → structured JSON error with requestId
 ```
 
-Use `npm` on macOS or Linux. Run `ci` on a fresh checkout or after lockfile changes. Stop the dev server with Ctrl+C before reinstalling on Windows because native files may be locked.
+- `src/app.ts` builds and exports the Express app without starting a listener. It is also the default export imported by Vercel.
+- `src/server.ts` starts the local HTTP listener.
+- `src/modules/*` holds route, service, repository, validation, and domain files grouped by feature.
+- `src/middleware/*` contains request ID, origin validation, rate limiting, JWT verification, role checks, and error handling.
+- `src/integrations/*` contains server-only adapters for Gemini, ImgBB, and Supabase Storage.
+- `src/database/*` contains the shared connection pool, collection typing, validators, indexes, transactions, and setup/verification commands.
 
-Open [localhost:5000/api/health](http://localhost:5000/api/health). A working process responds with HTTP 200 and `{"status":"ok"}`. This checks the web server only.
+Response conventions:
 
-Copy `.env.example` to `.env` to override local settings. PORT defaults to 5000. SITE_ORIGIN defaults to http://localhost:3000 locally and is required when NODE_ENV is production. Use the exact website origin without a path or trailing slash. Restart after editing. A system environment variable takes precedence. Never commit real environment files.
+- Ordinary success responses return `{ "data": ... }`.
+- Paginated lists return `{ "data": [...], "meta": { ... } }` with a default page size of 12 and a maximum of 50.
+- Errors return a structured body with `code`, a safe `message`, optional `fields`, and `requestId`.
 
-Browser requests go through the Next.js /api rewrite. Requests with an Origin header must match SITE_ORIGIN. Server requests can omit it. This check does not establish identity. Future provider callbacks and authentication routes will need their own body and origin rules before generic middleware.
+## npm Dependencies
 
-## Local database
+The lists below match `package.json` exactly.
 
-Use the ignored .env in this folder. Set MONGODB_DB_NAME to nexora_dev or nexora_test and NODE_ENV to development or test. Put the private Atlas Node.js Drivers URI in MONGODB_URI. Use a dedicated database user, percent-encode credentials, keep TLS enabled and allow only the required network addresses. Never post this file or use a production database for the checks.
+### Runtime dependencies
 
-### Existing order collections from before Step 13.04
+| Package | Version | Purpose |
+| --- | --- | --- |
+| `express` | `^5.3.0` | HTTP framework and routing |
+| `mongodb` | `^7.10.1` | Native MongoDB driver for Atlas |
+| `better-auth` | `1.7.30` | Email/password and Google authentication, sessions, JWT plugin |
+| `@better-auth/mongo-adapter` | `1.7.30` | Better Auth adapter for MongoDB |
+| `jose` | `6.3.1` | JWT and JWKS verification |
+| `stripe` | `23.4.0` | Stripe Checkout sessions and webhook verification |
+| `@supabase/supabase-js` | `2.120.1` | Private Supabase Storage uploads and signed URLs |
+| `zod` | `4.6.7` | Request and provider-response validation |
+| `express-rate-limit` | `8.7.6` | Per-address/per-process request limiting |
+| `multer` | `2.5.0` | Multipart upload handling |
+| `sharp` | `0.35.6` | Image validation and processing before upload |
+| `yauzl` | `3.4.0` | ZIP archive inspection for product files |
+| `typescript` | `^5.9.3` | TypeScript compiler (devDependency) |
+| `tsx` | `^4.23.16` | TypeScript execution for dev and scripts (devDependency) |
+| `eslint` | `^10.17.0` | Linting (devDependency) |
+| `typescript-eslint` | `^8.76.0` | TypeScript ESLint parser and rules (devDependency) |
+| `@types/node` | `^26.6.12` | Node.js type definitions (devDependency) |
+| `@types/express` | `^5.0.6` | Express type definitions (devDependency) |
+| `@types/multer` | `2.3.0` | Multer type definitions (devDependency) |
+| `@types/yauzl` | `3.4.0` | yauzl type definitions (devDependency) |
 
-Run `npm run db:orders` on an existing development or test database before the general setup or verification scripts. It checks the previous or current order validator, adds missing order indexes and verifies the updated validator. It preserves existing documents and legacy payment constraints. Fresh databases use `npm run db:setup` directly.
+## API & Authentication Overview
 
-Quote confirmation is read-only. Stripe test Checkout creates a pending order. The webhook and authenticated return checks verify payment before settlement.
+### Authentication and Authorization
 
-### Private purchase downloads
+1. **Registration and login** are handled by Better Auth at `/api/auth/*` through the MongoDB adapter. Email/password is enabled, and Google is added only when both Google credentials are configured. New accounts are always created as `Buyer` with status `Active`; role and status are server-owned fields.
+2. **Sessions and tokens.** Better Auth stores sessions in MongoDB and sets an HttpOnly session cookie. Its JWT plugin signs short-lived **Ed25519** tokens (5-minute expiry, issuer = the configured site URL, audience `nexora-api`, `sid` claim = session ID). The frontend obtains a token from `GET /api/auth/token` and sends it as `Authorization: Bearer <token>` on protected API requests.
+3. **`verifyToken` middleware** verifies the token signature against Better Auth's configured keys using `jose`, checks issuer, audience, expiry, and token identifiers, confirms the session is still live and unexpired in MongoDB, and loads the current user. When a valid browser session is also present, its identity and session must agree with the token. Roles come from the database, never from the request. The verified identity is stored in `response.locals.identity`.
+4. **Role middleware** runs after `verifyToken`: `verifyBuyer`, `verifySeller`, and `verifyAdmin` enforce exactly one of the three allowed roles for the route. Blocked accounts lose access immediately because their sessions are revocated.
+5. **Ownership checks.** Services scope queries to `response.locals.identity.userId`. Admin access changes re-check the acting operator inside a transaction, update audit fields, and delete the target user's sessions. A competing last-Admin removal retries against the new state and cannot leave the platform without an active Admin.
+6. **API errors:** `401` for missing/stale credentials, `403` for forbidden roles or blocked accounts, `404` for absent resources, `409` for conflicts, `422` for invalid input, `429` for rate limits.
 
-An active Buyer can request `GET /api/orders/:id/downloads/:productId` with a valid session token for a completed, paid purchase. The server signs the purchased ZIP version for 60 seconds. Treat this URL as a temporary credential and never log it. The order records link issuance in `items[].lastAccessedAt`. Supabase transfers the bytes directly.
+### Endpoint Summary
 
-To run the optional private-storage integration check, set `MONGODB_DB_NAME` to `nexora_test` and `VERIFY_PRIVATE_DOWNLOAD` to `1` for the test process running `npm run products:verify`. This uses the configured private Supabase bucket, writes a small test ZIP at a new key, verifies the downloaded bytes after listing deletion and removes the temporary object. Leave the opt-in flag unset for ordinary tests.
+All endpoints are prefixed with `/api`. Protected routes require the Bearer token described above.
 
-1. Run `npm run db:setup` on the isolated database. This installs the six validators and missing indexes and inserts missing categories by slug. Inspect schema or index conflicts before retrying. The script never drops existing definitions.
-2. Run `npm run db:verify`. It expects the six marketplace collections and permits the four approved auth collections. It repeats the seed, writes temporary fixtures, checks transactions and reports query plans. Cleanup targets generated IDs only. An interrupted process can leave fixtures behind.
-3. Start the API. GET /api/health/ready pings MongoDB. GET /api/categories lists active categories with approved product counts. GET /api/health stays independent. Neither startup nor ordinary requests perform setup.
+#### System, public catalog, and AI
 
-The native driver reuses one pool per warm process. Better Auth uses getDatabase() and maps user to users. Run `npm test` for offline checks only.
+| Method | Endpoint | Access | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/health` | Public | Web process health check |
+| `GET` | `/health/ready` | Public | Database connectivity check |
+| `GET` | `/home` | Public | Homepage data: featured products, trending products, featured creators, and public reviews |
+| `GET` | `/categories` | Public | Active categories with approved product counts |
+| `GET` | `/products` | Public | Approved catalog with server-side search, filters (category, price range, rating, file type), sorting, and pagination |
+| `GET` | `/products/compare?ids=...` | Public | Public details for one to three distinct products |
+| `GET` | `/products/:id` | Public | Approved product details |
+| `GET` | `/products/:id/reviews` | Public | Public reviews for an approved product |
+| `GET` | `/creators/:id` | Public | Public creator storefront with paginated approved listings |
+| `POST` | `/recommendations` | Public, rate-limited | AI-assisted product recommendations grounded in the available catalog |
 
-## Authentication
+#### Authentication and account
 
-1. Set BETTER_AUTH_URL equal to SITE_ORIGIN (http://localhost:3000 locally). Generate a unique random BETTER_AUTH_SECRET with at least 32 bytes of entropy for each environment. Keep the same value across restarts and instances. Keep it private and plan key rotation before changing it. Production requires HTTPS.
-2. After db:setup, run `npm run auth:setup` to ensure the unique providerId + accountId index. The adapter handles its single-field indexes on initialization. Run `npm run auth:verify` against an isolated development database. This uses a temporary email identity, signs tokens, checks revocation, exercises blocking and removes its test data. The encrypted signing key remains.
-3. Start Express and the client. Register through /register, refresh the homepage and sign out. Sign in at /login. Auth POST requests require JSON and the exact site Origin. The client uses the same-origin /api rewrite.
-4. In browser network tools check GET /api/auth/get-session, GET /api/auth/token and GET /api/me after login. A valid session restores the member. The bearer is short-lived and checked against the live session. Logout invalidates previously issued bearers. Do not copy cookies, tokens or signing material into reports.
+| Method | Endpoint | Access | Purpose |
+| --- | --- | --- | --- |
+| `POST` | `/auth/sign-up/email` | Public | Email/password registration (Buyer by default) |
+| `POST` | `/auth/sign-in/email` | Public | Email/password login |
+| `POST` | `/auth/sign-in/social` | Public | Google sign-in when configured |
+| `GET` | `/auth/callback/google` | Public | Google OAuth callback |
+| `GET` | `/auth/get-session` | Session cookie | Current safe session summary |
+| `GET` | `/auth/token` | Session cookie | Short-lived JWT for API authorization |
+| `GET` | `/auth/jwks` | Public | Better Auth public key set |
+| `POST` | `/auth/sign-out` | Session cookie | End the session |
+| `GET` | `/me` | Authenticated | Current member summary |
+| `PATCH` | `/me` | Authenticated | Update only permitted fields: name, HTTPS image URL, phone, bio |
+| `POST` | `/images` | Authenticated | Validate and process one image, then upload it to ImgBB (when configured) |
 
-Google is optional. Configure a Google OAuth web client for http://localhost:3000 with redirect URI http://localhost:3000/api/auth/callback/google. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET together in the server environment and restart. Use the deployed HTTPS origin and matching callback for production. Automatic account linking is disabled. Validate the provider flow separately before relying on it.
+#### Buyer routes
 
-## Phase 05 access checks
+| Method | Endpoint | Access | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/cart` | Buyer | Read the buyer's cart |
+| `PUT` / `DELETE` | `/cart/:id` | Buyer | Add or remove an approved product in the cart |
+| `GET` | `/wishlist` | Buyer | List saved products |
+| `PUT` / `DELETE` | `/wishlist/:id` | Buyer | Add or remove a product from the wishlist |
+| `POST` | `/checkout/quote` | Buyer | Calculate and validate subtotal, discount, and final amount |
+| `POST` | `/payments/init` | Buyer | Create the order and Stripe Checkout session |
+| `POST` | `/payments/reconcile` | Buyer | Reconcile a returned checkout against Stripe |
+| `GET` | `/orders` | Buyer | List the buyer's own orders |
+| `GET` | `/orders/:id` | Buyer | Own order details and transaction information |
+| `POST` | `/orders/:id/resume` | Buyer | Resume an open Stripe Checkout session |
+| `GET` | `/orders/:id/downloads/:productId` | Buyer | Issue a short-lived signed download URL for a paid purchase |
+| `GET` | `/reviews/me` | Buyer | The buyer's own reviews |
+| `POST` | `/products/:id/reviews` | Buyer | Create a review for a verified purchase |
+| `PATCH` / `DELETE` | `/reviews/:id` | Buyer | Update or delete the buyer's own review |
+| `GET` | `/dashboard/buyer` | Buyer | Buyer overview statistics and recent activity |
+| `POST` | `/applications` | Buyer | Submit a seller application |
+| `GET` | `/applications/me` | Authenticated | Current user's seller application status |
 
-Run `npm test` for local guards, request validation and rate limiting. Use `npm run auth:verify` for token, cookie, login and revocation checks. Run `npm run security:verify` only in an isolated development or test database with the marketplace and auth indexes and no existing Admins. This suite creates temporary credential accounts and an approval fixture, verifies profile ownership, Seller eligibility and session invalidation, then races a demotion against a block. It cleans up its own records. Avoid concurrent operator work. If interrupted, check for abandoned test accounts before continuing.
+#### Seller routes
 
-Every protected endpoint requires an Authorization Bearer token obtained from /api/auth/token using the session cookie. Express verifies the Ed25519 signature against the configured Better Auth keys, issuer, audience, expiry and both IDs. It checks the unexpired session in MongoDB and reads the current user. When a valid browser session is also present its identity and session must agree with the token. Roles come from the database. Never paste a bearer token, cookie or secret into an issue or log.
+| Method | Endpoint | Access | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/dashboard/seller` | Seller | Overview statistics, monthly sales/earnings, best sellers |
+| `GET` | `/dashboard/seller/sales` | Seller | Paginated seller sales lines (gross, commission, net) |
+| `GET` | `/dashboard/seller/earnings` | Seller | Earnings summary (10% platform commission, 90% seller share) |
+| `GET` | `/dashboard/seller/earnings/transactions` | Seller | Paginated verified earnings history |
+| `GET` | `/dashboard/seller/reviews` | Seller | Reviews for the seller's products, filterable by product and rating |
+| `GET` | `/dashboard/seller/reviews/products` | Seller | Seller's products available for the review filter |
+| `GET` | `/seller/products` | Seller | List the seller's own products |
+| `GET` | `/seller/products/:id` | Seller | Own product details |
+| `POST` | `/seller/products/uploads` | Seller | Request a staged Supabase upload URL for large product ZIPs |
+| `POST` | `/seller/products` | Seller | Create a product listing (starts Pending) |
+| `PATCH` | `/seller/products/:id` | Seller | Update own product; material changes return it to Pending |
+| `DELETE` | `/seller/products/:id` | Seller | Archive own product |
+| `GET` / `PATCH` | `/me/seller` | Seller | Read or update seller profile and store information |
 
-| Endpoint | Checks |
+#### Admin routes
+
+| Method | Endpoint | Access | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/dashboard/admin` | Admin | Platform overview, monthly sales/revenue, registrations, category distribution |
+| `GET` | `/admin/users` | Admin | Paginated user directory |
+| `GET` | `/admin/users/:id` | Admin | User details |
+| `PATCH` | `/admin/users/:id/role` | Admin | Change role within Buyer, Seller, Admin (Seller requires approved application) |
+| `PATCH` | `/admin/users/:id/status` | Admin | Block or unblock a user |
+| `GET` | `/admin/applications` | Admin | Seller applications queue |
+| `GET` | `/admin/applications/:id` | Admin | Seller application details |
+| `PATCH` | `/admin/applications/:id` | Admin | Approve (promotes to Seller) or reject an application |
+| `GET` | `/admin/products` | Admin | All products regardless of status |
+| `GET` | `/admin/products/:id` | Admin | Product moderation details |
+| `PATCH` | `/admin/products/:id/status` | Admin | Approve, reject (with reason), or archive a product |
+| `DELETE` | `/admin/products/:id` | Admin | Delete a product |
+| `GET` | `/admin/orders` | Admin | All orders with search and status filters |
+| `GET` | `/admin/orders/:id` | Admin | Order details and activity |
+| `GET` | `/admin/payments` | Admin | All payments with search and status filters |
+| `GET` | `/admin/payments/:id` | Admin | Sanitized payment validation details |
+| `GET` | `/admin/reviews` | Admin | All reviews |
+| `DELETE` | `/admin/reviews/:id` | Admin | Remove a review with a required moderation reason |
+
+#### Stripe webhook
+
+| Method | Endpoint | Access | Purpose |
+| --- | --- | --- | --- |
+| `POST` | `/payments/webhook` | Stripe signature | Verify and process Stripe events using the raw request body |
+
+The webhook is registered before the browser origin check because Stripe signs the exact request bytes. It is authenticated by verifying the Stripe signature and secret, not by a browser origin.
+
+### Rate Limiting and Request Protections
+
+- General API limit: up to 240 requests per minute per connecting address per process.
+- Sign-in and sign-up share a limit of 20; member/admin routes share a limit of 90; checkout and order routes are limited to 90; payment routes to 30; recommendations to 10; upload endpoints have dedicated limits.
+- JSON bodies are capped at 100 KB; the Stripe webhook raw body is capped at 256 KB.
+- Requests carrying an `Origin` header must match `SITE_ORIGIN`.
+
+## Database & Storage Integrations
+
+### MongoDB Atlas
+
+- One shared native-driver connection pool is reused per warm process. Transactions use snapshot reads, majority writes, and a deadline.
+- **Marketplace collections:** `users` (shared with Better Auth, including embedded cart, wishlist, and seller store fields), `categories`, `products`, `sellerApplications`, `orders`, and `reviews`.
+- Better Auth adds its own adapter-managed collections alongside the marketplace collections.
+- Validators and indexes are applied with `npm run db:setup`, which also seeds missing categories by slug. It never drops existing definitions.
+- Dashboard statistics, platform home data, and seller/admin reports are computed with **MongoDB aggregation pipelines**; dashboards never download raw collections to compute totals on the client.
+- Indexes cover frequent catalog, order, review, application, and dashboard queries. `npm run db:verify` checks collections, validators, transactions, and query plans using temporary fixtures on an isolated database.
+
+### Supabase Storage (private product files)
+
+- Product files are stored in a **private Supabase Storage bucket**; MongoDB stores only the storage key.
+- `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and `SUPABASE_PRIVATE_BUCKET` are server-only. Storage is initialized lazily so other routes still work when these variables are blank.
+- Files up to 4 MiB upload through the normal authenticated multipart flow. Larger ZIPs (above 4 MiB up to 5 MiB) use a seller-only signed staging URL (`staging/` prefix); Express reads the temporary object, removes it, validates the archive, and writes a separate permanent copy.
+- The private bucket must have a file size limit of exactly **5 MiB (5,242,880 bytes)**; allow `application/zip` if MIME restrictions are enabled.
+- Purchase downloads sign a URL for **60 seconds** only after verifying the requester owns a completed, paid order containing that product. Signed URLs are treated as temporary credentials and never logged.
+- Unfinished large uploads may leave temporary objects under `staging/`; review those objects after the upload window and remove them, keeping permanent `products/` objects intact.
+
+### ImgBB (public images)
+
+- Profile photos, product thumbnails, and preview images can be uploaded through `POST /api/images`.
+- Images are validated and processed with Sharp (format and size restrictions) before being sent to ImgBB using `IMGBB_API_KEY`.
+- Uploads are disabled with a service-unavailable response when the key is blank.
+
+### Stripe (test mode)
+
+- Checkout is created on the server with server-side product prices; order totals are recalculated and validated before payment.
+- A pending order and Stripe Checkout session are created together. The browser is redirected to Stripe's hosted Checkout.
+- `POST /api/payments/webhook` verifies the Stripe signature against `STRIPE_WEBHOOK_SECRET`, and both webhook and authenticated return paths reconcile the order against Stripe's authoritative session state before marking it paid.
+- Settlement is idempotent and records the verified payment for buyer downloads, seller sales, and earnings. Admin users cannot mark unverified orders as paid.
+- Seller earnings use a **10% platform commission** and **90% seller share** on verified paid sales.
+
+### Gemini AI (recommendations)
+
+- `POST /api/recommendations` validates and bounds the shopper's query, extracts optional category and price constraints, and loads real approved catalog candidates.
+- Gemini ranks those candidates through the server-side `GEMINI_API_KEY` (default model `gemini-3.5-flash-lite`, override with `GEMINI_MODEL`). The request uses a response schema, a 12-second timeout, and returns at most five picks with short reasons.
+- Returned IDs are validated against the supplied candidates; results are re-read from the database so only current, publicly available products are sent to the browser.
+- If AI is not configured, times out, or fails, the API returns `mode: "fallback"` with ordinary catalog matches and a clear user-facing notice; no query is stored or logged.
+
+## Environment Variables
+
+Copy `.env.example` to `.env` and fill in real values locally. Only names and safe descriptions are listed here; never commit real environment files or secrets.
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `NODE_ENV` | Yes | `development`, `test`, or `production`. |
+| `PORT` | No | Express listener port, integer 1–65535; defaults to `5000`. |
+| `SITE_ORIGIN` | Yes in production | Exact browser origin of the frontend, with no trailing slash or path. Defaults to `http://localhost:3000` when `NODE_ENV` is not `production`. |
+| `MONGODB_DB_NAME` | Yes | Dedicated application database name (for example `nexora_dev` or `nexora_test`). |
+| `MONGODB_URI` | Yes | Private MongoDB Atlas Drivers connection string. Server-only secret. |
+| `BETTER_AUTH_URL` | Yes | Public site origin used by Better Auth; must match `SITE_ORIGIN` and use HTTPS in production. |
+| `BETTER_AUTH_SECRET` | Yes | Random private value with at least 32 characters; keep it stable across restarts. |
+| `GOOGLE_CLIENT_ID` | Optional | Google OAuth Web client ID. Must be set together with the client secret to enable Google sign-in. |
+| `GOOGLE_CLIENT_SECRET` | Optional | Google OAuth Web client secret. |
+| `IMGBB_API_KEY` | Optional | Enables public image uploads through ImgBB; leave blank to disable live calls. |
+| `SUPABASE_URL` | Optional | Supabase project URL for private storage. |
+| `SUPABASE_SECRET_KEY` | Optional | Server-side Supabase secret key; never exposed to the browser. |
+| `SUPABASE_PRIVATE_BUCKET` | Optional | Name of the private product bucket. |
+| `STRIPE_SECRET_KEY` | Optional | Stripe secret key (test mode) for Checkout and reconciliation. |
+| `STRIPE_WEBHOOK_SECRET` | Optional | Signing secret for `POST /api/payments/webhook`. |
+| `GEMINI_API_KEY` | Optional | Gemini API key; blank disables live AI ranking and uses catalog fallback. |
+| `GEMINI_MODEL` | Optional | Gemini model name; defaults to `gemini-3.5-flash-lite`. |
+
+A process-only flag, `VERIFY_PRIVATE_DOWNLOAD=1`, is used by `npm run products:verify` to opt into the private-storage integration check. Leave it unset for ordinary tests.
+
+## Installation & Local Development
+
+### Prerequisites
+
+- **Node.js 24** and **npm 11** (baseline verified with Node.js 24.18.1 and npm 11.16.0).
+- A **MongoDB Atlas** cluster and a dedicated local database (never use the production database for setup tests or verification scripts).
+- Optional Google OAuth, ImgBB, Supabase, Stripe test-mode, and Gemini credentials for exercising those integrations.
+
+### Setup
+
+```bash
+git clone https://github.com/nahid1838/Nexora-Backend.git nexora-server
+cd nexora-server
+npm ci
+cp .env.example .env          # PowerShell: Copy-Item .env.example .env
+npm run db:setup
+npm run auth:setup
+npm run dev
+```
+
+- Edit `.env` with your own local values before running the database commands.
+- `npm run db:setup` installs validators and indexes and seeds missing categories on a fresh database.
+- `npm run auth:setup` ensures the unique Better Auth `providerId + accountId` index.
+- Databases created before the Stripe checkout migration should run `npm run db:orders` before setup; fresh databases do not need it.
+- The API starts at <http://localhost:5000>. Check <http://localhost:5000/api/health> for HTTP 200 and `{"status":"ok"}`; `GET /api/health/ready` also checks MongoDB.
+- On Windows PowerShell, use `npm.cmd` if script execution policy blocks `npm.ps1`. Stop running dev servers before reinstalling.
+- Production build and start:
+
+```bash
+npm run build
+npm start
+```
+
+## Available Scripts
+
+| Script | Purpose |
 | --- | --- |
-| GET /api/me | Returns the current member summary |
-| PATCH /api/me | Only name, HTTPS image, phone and bio. Send null to clear phone or bio. Identity comes from the session |
-| PATCH /api/admin/users/:id/role | Admin only. Submit exactly one role field with Buyer, Seller or Admin. Seller requires an approved application and store |
-| PATCH /api/admin/users/:id/status | Admin only. Submit exactly one status field with Active or Blocked |
+| `npm run dev` | Start the API with automatic reload (`tsx watch`) |
+| `npm run build` | Compile TypeScript to `dist/` |
+| `npm start` | Run the compiled production server (`dist/server.js`) |
+| `npm run lint` | Lint source and tests with ESLint |
+| `npm run typecheck` | Run TypeScript without emitting files |
+| `npm test` | Run offline unit/HTTP tests (no database required) |
+| `npm run db:setup` | Install marketplace validators/indexes and seed missing categories |
+| `npm run db:orders` | Migrate legacy order validators/indexes from before the Stripe checkout flow |
+| `npm run db:verify` | Database integration check on an isolated dev/test database (fixtures and query plans) |
+| `npm run auth:setup` | Ensure Better Auth's unique account index |
+| `npm run auth:verify` | Verify tokens, cookies, revocation, blocking, and cleanup on an isolated database |
+| `npm run security:verify` | Access-control race and ownership checks; requires an isolated database with no existing Admins |
+| `npm run applications:verify` | Seller application and approval flow checks on an isolated database |
+| `npm run products:verify` | Product, upload, download, and settlement checks on an isolated database (optionally with `VERIFY_PRIVATE_DOWNLOAD=1` for private-storage round trip) |
+| `npm run seller-sales:verify` | Seller sales aggregation and pagination checks on an isolated test database |
+| `npm run seller-reviews:verify` | Seller review aggregation and filtering checks on an isolated test database |
+| `npm run payments:recover` | Re-check pending Stripe orders awaiting settlement against Stripe |
 
-Use verifyToken before verifyBuyer, verifySeller or verifyAdmin. Filter future resource queries by the server identity in response.locals.identity.userId. Every access change checks the operator again in a transaction, updates audit dates and actor IDs, and deletes the target's sessions. In a competing last-Admin removal, one transaction retries against the new state. A user whose sessions were revoked must log in again.
+Run all database-backed verification scripts only with `NODE_ENV` set to `development` or `test`, against an isolated database such as `nexora_test` (or `nexora_dev` where the existing documentation allows), never against production. These scripts create and clean up temporary fixtures; if interrupted, check for abandoned test records before continuing.
 
-Expect 401 for stale credentials, 403 for a forbidden role, 404 for an absent target, 409 for conflicts, 422 for invalid fields and 429 for request limits. The API accepts up to 240 requests per minute per connecting address per process. Sign-in and signup share a tighter limit of 20. Member and Admin routes share a limit of 90. Keep frontend requests on the same origin. The JSON body cap is 100 KB. Logs omit request bodies, authorization values and raw provider errors.
+## Provisioning the First Admin
 
-### Provisioning the first Admin
+No HTTP bootstrap or "first signup becomes Admin" path exists. An Admin account is created through a one-time, trusted database operator procedure:
 
-This is a one-time trusted database operator procedure. No HTTP bootstrap or first-signup privilege exists.
+1. Register the designated person normally and verify account ownership independently. Record the exact `users._id` and confirm the related `account.userId` references the same BSON `ObjectId`.
+2. In an exclusive maintenance window with a single authorized operator, pause API writes. In a MongoDB transaction, confirm no Admins exist — including blocked Admins — and stop if any exist.
+3. Match only the confirmed `ObjectId`, `role: "Buyer"`, and `status: "Active"`. Set `role` to `Admin`, set `roleChangedAt` and `updatedAt` to the current UTC date, and increment `accessRevision`. Abort unless exactly one document matched. Delete all sessions for that user in the same transaction. Record the operator and approval outside the database; never invent a `roleChangedBy` user.
+4. Commit, confirm exactly one active Admin exists, restore traffic, and require a fresh login. Verify `GET /api/me` and `/dashboard/admin`.
 
-1. Register the designated person normally. Verify account ownership independently. Email registration alone does not verify identity. Record the exact users._id and confirm that account.userId references that same BSON ObjectId.
-2. Use an exclusive maintenance window with a single authorized operator and pause API writes. In a MongoDB transaction confirm there are no existing Admins, including blocked ones. Stop if any exist. Existing Admin recovery requires separate operator review.
-3. Match only the confirmed ObjectId, Buyer role and Active status. Set role to Admin and roleChangedAt and updatedAt to the current UTC date. Increment accessRevision. Abort unless exactly one user matched. Delete all sessions for that user in the same transaction. Record the operator and approval outside the database. Never invent a roleChangedBy user for the bootstrap.
-4. Commit, confirm one active Admin, restore traffic and require a fresh login. Check /api/me and /dashboard/admin. Use the authenticated Admin endpoints for later changes.
+## Security Notes
 
-## Local checks
+- **Secrets stay server-side:** `MONGODB_URI`, `BETTER_AUTH_SECRET`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `SUPABASE_SECRET_KEY`, `IMGBB_API_KEY`, `GEMINI_API_KEY`, and Google client secret are read only on the server. Production requires HTTPS for site/auth origins.
+- **Token verification:** every protected route verifies the Better Auth JWT signature, issuer, audience, expiry, token IDs, live session, and current user status before role middleware runs. Identity and roles always come from verified server state.
+- **Immediate revocation:** blocking a user or changing access invalidates their sessions in the same transaction, so previously issued tokens stop working. The last active Admin is protected against removal.
+- **Origin and rate controls:** browser-origin requests must match `SITE_ORIGIN`; per-address limits protect auth, member, payment, upload, and AI endpoints; body sizes are capped.
+- **Private downloads:** files remain in a private bucket; signed URLs are short-lived (60 seconds) and are issued only to the buyer who owns a completed, paid order. Storage keys and secrets are never returned or logged.
+- **Payment integrity:** Stripe sessions are created server-side with recalculated prices; only verified Stripe webhook/return state settles an order. The webhook is verified by signature on the raw body.
+- **Safe errors and logs:** errors return safe codes/messages and request IDs; logs omit request bodies, authorization values, signed URLs, and raw provider errors.
 
-Run the following commands in order.
+## Local Checks
 
-| Command | Purpose |
-| --- | --- |
-| `npm run dev` | Start the development server with automatic updates |
-| `npm run lint` | Check code with ESLint |
-| `npm run typecheck` | Check strict TypeScript without emitting JavaScript |
-| `npm run build` | Produce the production build |
-| `npm test` | Run a local HTTP smoke test on a free port |
-| `npm start` | Serve the production build after building |
+Run these from the repository root:
 
-## How it fits together
+```bash
+npm run lint
+npm run typecheck
+npm test
+npm run build
+```
 
-- `src/app.ts` defines the Express app and its routes. Importing it does not start the production listener.
-- `src/config/env.ts` validates configuration at startup. `src/server.ts` starts listening. Its `.js` imports match the JavaScript files TypeScript emits in `dist`.
-- `src/middleware` assigns a request ID, checks origins and handles errors. The error response includes code, safe message, optional fields and requestId under error. Unexpected failures log only the ID, status and code. Avoid passing untrusted messages into ApiError.
-- `src/modules/health` demonstrates a router and controller. Health preserves its original response. Future business modules should validate inputs, let controllers translate HTTP, place rules in services and scope database reads and writes in repositories. Create those files when the behavior exists.
-- Ordinary reads will return {data}. Lists use readPagination and paginated from `src/shared/pagination.ts` to return {data, meta}. The default page is 1 and page size is 12, with a maximum of 50.
-- `tests/health.test.mjs` loads the app with tsx and uses the built-in Node test runner to check the HTTP response.
-- Development uses tsx watch. Production runs compiled JavaScript with Node. The project uses ESLint, typescript-eslint, TypeScript and the Express and Node type packages for development.
+`npm test` uses Node's built-in test runner with the offline test files under `tests/*.test.mjs`; it does not require Atlas. Database-backed checks are the opt-in `*:verify` and Atlas scripts listed above and must target an isolated development/test database.
 
-Use strict types, narrow unknown input and avoid explicit any. Name functions in camelCase, classes in PascalCase and module files by responsibility, such as health.routes.ts. Keep HTTP tests under tests/*.test.mjs. Check valid requests, invalid data and safe errors. Tests must close their own listeners.
+## Deployment Notes (Vercel)
+
+- Vercel imports the default Express handler from `src/app.ts`; local development uses the listener in `src/server.ts`.
+- Set `SITE_ORIGIN` and `BETTER_AUTH_URL` to the same HTTPS frontend origin, with no path or trailing slash (for the current deployment: `https://nexora-client-mocha.vercel.app`).
+- Keep secrets in the server project's environment settings. Set the frontend project's `API_ORIGIN` to the stable HTTPS backend domain and configure Stripe's webhook endpoint as `<backend-domain>/api/payments/webhook`.
+- After deploying, check `/api/health` for HTTP 200 and `/api/health/ready` for database connectivity, then verify login through the frontend proxy and Stripe test webhook delivery separately.
+- Confirm the production Supabase product bucket is private with an exact file size limit of 5 MiB (5,242,880 bytes), and allow `application/zip` if MIME restrictions are enabled.
+- Full production verification of the current deployment is still pending; do not treat the deployment as fully production-ready yet.
