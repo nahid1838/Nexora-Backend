@@ -3,10 +3,11 @@ import type { Document } from "mongodb";
 import { z } from "zod";
 import { getDatabase } from "../../database/client.js";
 import { objectId } from "../../database/values.js";
-import { verifyBuyer } from "../../middleware/requireRole.js";
+import { verifyAdmin, verifyBuyer } from "../../middleware/requireRole.js";
 import { verifyToken } from "../../middleware/verifyToken.js";
 import { ApiError } from "../../shared/errors/ApiError.js";
 import { paginated, readPagination } from "../../shared/pagination.js";
+import { listAdminReviews, moderateReview, moderationReason } from "./admin-reviews.js";
 import { buyerReviews, publicReviews } from "./reviews.read.js";
 import { writeReview } from "./reviews.write.js";
 
@@ -74,4 +75,19 @@ reviewRoutes.patch("/reviews/:id", ...buyer, async (request, response) => {
 reviewRoutes.delete("/reviews/:id", ...buyer, async (request, response) => {
   await writeReview(response.locals.identity, { kind: "delete", reviewId: id(request.params.id) });
   response.status(204).end();
+});
+
+// Mounted at /api/admin/reviews. Admins inspect every review and hide one with a reason.
+export const adminReviewRoutes = Router();
+adminReviewRoutes.use(verifyToken, verifyAdmin);
+
+adminReviewRoutes.get("/", async (request, response) => {
+  response.set("Cache-Control", "private, no-store");
+  response.json(await listAdminReviews(request.query));
+});
+
+adminReviewRoutes.delete("/:id", async (request, response) => {
+  response.set("Cache-Control", "private, no-store");
+  const reason = moderationReason(request.body);
+  response.json({ data: await moderateReview(response.locals.identity, id(request.params.id), reason) });
 });

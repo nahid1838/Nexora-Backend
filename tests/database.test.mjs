@@ -52,9 +52,9 @@ test("ObjectId, UTC dates and poisha survive native BSON serialization", () => {
   assert.throws(() => objectId("bad"));
 });
 
-test("six strict base shapes, 29 planned indexes and compatible adapter email reuse", () => {
+test("six strict base shapes, 31 planned indexes and compatible adapter email reuse", () => {
   assert.deepEqual(names, ["users", "categories", "products", "sellerApplications", "orders", "reviews"]);
-  assert.equal(Object.values(indexes).flat().length, 29);
+  assert.equal(Object.values(indexes).flat().length, 31);
   for (const name of names) {
     const validator = validators[name];
     assert.equal(validator.$jsonSchema.properties._id.bsonType, "objectId");

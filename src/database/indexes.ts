@@ -52,6 +52,7 @@ export const indexes: Record<CollectionName, IndexDescription[]> = {
     { key: { buyerId: 1, createdAt: -1, _id: -1 } },
     { key: { buyerEmailSnapshot: 1, createdAt: -1 } },
     { key: { status: 1, createdAt: -1 } },
+    { key: { createdAt: -1, _id: -1 } },
     { key: { "payment.status": 1, paidAt: -1 } },
     { key: { "items.sellerId": 1, "payment.status": 1, paidAt: -1 } },
   ],
@@ -60,5 +61,6 @@ export const indexes: Record<CollectionName, IndexDescription[]> = {
     { key: { productId: 1, status: 1, createdAt: -1 } },
     { key: { buyerId: 1, updatedAt: -1 } },
     { key: { status: 1, createdAt: -1 } },
+    { key: { createdAt: -1, _id: -1 } },
   ],
 };

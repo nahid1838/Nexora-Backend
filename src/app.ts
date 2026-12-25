@@ -1,5 +1,6 @@
 import express from "express";
 import { adminApplicationRoutes, applicationRoutes } from "./modules/applications/applications.routes.js";
+import { adminOrderRoutes, adminPaymentRoutes } from "./modules/orders/admin.routes.js";
 import { authRoutes } from "./modules/auth/auth.routes.js";
 import { userRoutes } from "./modules/users/users.routes.js";
 import { requestLimit } from "./middleware/rateLimit.js";
@@ -9,7 +10,7 @@ import { dashboardRoutes } from "./modules/dashboard/dashboard.routes.js";
 import { checkOrigin } from "./middleware/checkOrigin.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { requestId } from "./middleware/requestId.js";
-import { reviewRoutes } from "./modules/reviews/reviews.routes.js";
+import { adminReviewRoutes, reviewRoutes } from "./modules/reviews/reviews.routes.js";
 import { wishlistRoutes } from "./modules/products/selections.js";
 import { healthRoutes } from "./modules/health/health.routes.js";
 import { homeRoutes } from "./modules/home/home.routes.js";
@@ -44,6 +45,9 @@ app.use("/api/products", publicProductRoutes);
 app.use("/api", reviewRoutes);
 app.use("/api/applications", applicationRoutes);
 app.use("/api/admin/applications", adminApplicationRoutes);
+app.use("/api/admin/orders", adminOrderRoutes);
+app.use("/api/admin/payments", adminPaymentRoutes);
+app.use("/api/admin/reviews", adminReviewRoutes);
 app.use("/api/dashboard", requestLimit(90), dashboardRoutes);
 app.use("/api", userRoutes);
 

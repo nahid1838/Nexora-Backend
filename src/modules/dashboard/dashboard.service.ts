@@ -1,6 +1,7 @@
-import type { ObjectId } from "mongodb";
+import type { Long, ObjectId } from "mongodb";
 import { getDatabase } from "../../database/client.js";
 import type { Product, User } from "../../database/types.js";
+import { moneyToNumber } from "../../database/values.js";
 import { ApiError } from "../../shared/errors/ApiError.js";
 import { findOwnApplication } from "../applications/applications.repository.js";
 import { buyerActivity } from "./buyer-activity.js";
@@ -63,11 +64,17 @@ type UserCounts = {
 
 type CategoryCount = { name: string; count: number; pending: number };
 
+// Verified money comes only from Completed orders whose payment settled as Paid.
+type VerifiedSales = {
+  totals: { _id: null; gross: Long; commission: Long }[];
+  monthly: { _id: string; units: number; gross: Long }[];
+};
+
 export async function adminOverview() {
   const { collections } = await getDatabase();
   const now = new Date();
   const months = registrationMonths(now);
-  const [users, categories, pendingApplications] = await Promise.all([
+  const [users, categories, pendingApplications, totalOrders, verified] = await Promise.all([
     collections.users.aggregate<UserCounts>([
       { $facet: {
         roles: [{ $group: { _id: "$role", count: { $sum: 1 } } }],
@@ -94,19 +101,41 @@ export async function adminOverview() {
       { $sort: { count: -1, name: 1 } },
     ]).toArray(),
     collections.sellerApplications.countDocuments({ status: "Pending" }),
+    // A mixed order counts once as an order, whatever its number of lines.
+    collections.orders.countDocuments(),
+    collections.orders.aggregate<VerifiedSales>([
+      { $match: { status: "Completed", "payment.status": "Paid" } },
+      { $unwind: "$items" },
+      { $set: { month: { $dateToString: { date: "$paidAt", format: "%Y-%m", timezone: timeZone } } } },
+      { $facet: {
+        totals: [{ $group: { _id: null, gross: { $sum: "$items.paidAmount" }, commission: { $sum: "$items.commission" } } }],
+        monthly: [
+          { $match: { month: { $in: months } } },
+          { $group: { _id: "$month", units: { $sum: "$items.quantity" }, gross: { $sum: "$items.paidAmount" } } },
+        ],
+      } },
+    ]).next(),
   ]);
 
   const roles = { Buyer: 0, Seller: 0, Admin: 0 };
   for (const row of users?.roles ?? []) roles[row._id] = row.count;
+  const totals = verified?.totals[0];
   return {
     totalUsers: roles.Buyer + roles.Seller + roles.Admin,
     roles,
     totalProducts: categories.reduce((total, row) => total + row.count, 0),
     pendingProducts: categories.reduce((total, row) => total + row.pending, 0),
     pendingApplications,
+    totalOrders,
+    totalSales: totals ? moneyToNumber(totals.gross) : 0,
+    totalEarnings: totals ? moneyToNumber(totals.commission) : 0,
     categories: categories.map(({ name, count }) => ({ name, count })),
     registrations: months.map(month => ({
       month, count: users?.registrations.find(row => row._id === month)?.count ?? 0,
     })),
+    sales: months.map(month => {
+      const row = verified?.monthly.find(item => item._id === month);
+      return { month, units: row?.units ?? 0, gross: row ? moneyToNumber(row.gross) : 0 };
+    }),
   };
 }

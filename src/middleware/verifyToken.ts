@@ -35,13 +35,17 @@ export const verifyToken: RequestHandler = async (request, response, next) => {
     if (current && (current.user.id !== sub || current.session.id !== sid)) throw unauthorized();
   }
   const user = await collections.users.findOne({ _id: userId }, {
-    projection: { name: 1, role: 1, status: 1, image: 1 },
+    projection: { name: 1, role: 1, status: 1, image: 1, email: 1, phone: 1, bio: 1 },
   });
   if (!user) throw unauthorized();
   if (user.status !== "Active" || !["Buyer", "Seller", "Admin"].includes(user.role)) {
     throw new ApiError(403, "FORBIDDEN", "Account unavailable.");
   }
-  response.locals.member = { id: sub, name: user.name, role: user.role, image: user.image ?? null };
+  // /me answers with this record: the member's own safe profile, never anyone else's.
+  response.locals.member = {
+    id: sub, name: user.name, role: user.role, image: user.image ?? null,
+    email: user.email, phone: user.phone ?? null, bio: user.bio ?? null,
+  };
   response.locals.identity = { userId, sessionId: session._id };
   next();
 };
