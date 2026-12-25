@@ -348,9 +348,9 @@ npm run build
 
 ## Deployment Notes (Vercel)
 
+- The backend is deployed and working at <https://nexora-server-zeta.vercel.app>, serving the live frontend at <https://nexora-client-mocha.vercel.app>. Health and database readiness are available at `/api/health` and `/api/health/ready`.
 - Vercel imports the default Express handler from `src/app.ts`; local development uses the listener in `src/server.ts`.
 - Set `SITE_ORIGIN` and `BETTER_AUTH_URL` to the same HTTPS frontend origin, with no path or trailing slash (for the current deployment: `https://nexora-client-mocha.vercel.app`).
 - Keep secrets in the server project's environment settings. Set the frontend project's `API_ORIGIN` to the stable HTTPS backend domain and configure Stripe's webhook endpoint as `<backend-domain>/api/payments/webhook`.
 - After deploying, check `/api/health` for HTTP 200 and `/api/health/ready` for database connectivity, then verify login through the frontend proxy and Stripe test webhook delivery separately.
 - Confirm the production Supabase product bucket is private with an exact file size limit of 5 MiB (5,242,880 bytes), and allow `application/zip` if MIME restrictions are enabled.
-- Full production verification of the current deployment is still pending; do not treat the deployment as fully production-ready yet.
