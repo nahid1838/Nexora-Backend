@@ -19,6 +19,7 @@ import { cartRoutes } from "./modules/cart/cart.routes.js";
 import { checkoutRoutes, orderRoutes, paymentRoutes } from "./modules/checkout/checkout.routes.js";
 import { stripeWebhook } from "./modules/checkout/webhook.js";
 import { adminProductRoutes, publicProductRoutes, sellerProductRoutes } from "./modules/products/products.routes.js";
+import { recommendationRoutes } from "./modules/recommendations/recommendations.routes.js";
 import { ApiError } from "./shared/errors/ApiError.js";
 
 export const app = express();
@@ -55,6 +56,7 @@ app.use("/api/health", healthRoutes);
 app.use("/api/home", homeRoutes);
 app.use("/api/categories", categoryRoutes);
 app.use("/api/creators", creatorRoutes);
+app.use("/api/recommendations", requestLimit(10), recommendationRoutes);
 
 app.use((_request, _response, next) => {
   next(new ApiError(404, "NOT_FOUND", "Route not found."));

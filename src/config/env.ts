@@ -43,6 +43,16 @@ export function readDatabaseEnv(source: NodeJS.ProcessEnv) {
 
 export const env = readEnv(process.env);
 
+// Optional AI ranking. A blank key disables the feature and callers fall back to ordinary search.
+export function readAiEnv(source: NodeJS.ProcessEnv) {
+  const apiKey = source.GEMINI_API_KEY?.trim();
+  const model = source.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+  if (!/^[a-z0-9][a-z0-9._-]{1,63}$/i.test(model)) {
+    throw new Error("GEMINI_MODEL must be a Gemini model name.");
+  }
+  return apiKey ? { apiKey, model } : undefined;
+}
+
 export function readAuthEnv(source: NodeJS.ProcessEnv) {
   const url = source.BETTER_AUTH_URL;
   const secret = source.BETTER_AUTH_SECRET?.trim();
