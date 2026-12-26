@@ -2,13 +2,11 @@ import { Router } from "express";
 import { publicReviews } from "../reviews/reviews.read.js";
 import { getDatabase } from "../../database/client.js";
 import { listingPipeline, projection } from "../products/products.catalog.js";
-import { readPagination } from "../../shared/pagination.js";
+import { creatorFields, creatorGroups } from "../creators/directory.js";
 
 export const homeRoutes = Router();
 
-homeRoutes.get("/", async (request, response) => {
-  const { page } = readPagination({ page: request.query.creatorPage });
-  const limit = request.query.creatorPage === undefined ? 5 : 20;
+homeRoutes.get("/", async (_request, response) => {
   const { collections } = await getDatabase();
 
   // Count paid lines once per product, then exclude listings that are no longer public.
@@ -30,20 +28,14 @@ homeRoutes.get("/", async (request, response) => {
   ]).toArray();
 
   const creatorsQuery = collections.products.aggregate([
-    ...listingPipeline("public", {}),
-    { $group: {
-      _id: "$sellerId", productCount: { $sum: 1 },
-      name: { $first: { $ifNull: ["$seller.store.name", "$seller.name"] } },
-      image: { $first: { $ifNull: ["$seller.image", null] } },
-    } },
+    ...creatorGroups(),
     { $sort: { productCount: -1, _id: -1 } },
-    { $skip: (page - 1) * limit },
-    { $limit: limit + 1 },
-    { $project: { _id: 0, id: { $toString: "$_id" }, name: 1, image: 1, productCount: 1 } },
+    { $limit: 5 },
+    creatorFields,
   ]).toArray();
 
   const reviewsQuery = collections.reviews.aggregate([...publicReviews(), { $limit: 4 }]).toArray();
 
   const [trending, creators, reviews] = await Promise.all([trendingQuery, creatorsQuery, reviewsQuery]);
-  response.json({ data: { trending, creators: creators.slice(0, limit), moreCreators: creators.length > limit, reviews } });
+  response.json({ data: { trending, creators, reviews } });
 });

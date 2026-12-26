@@ -85,7 +85,7 @@ test("setup reruns without additional writes and refuses changed validation", as
   await prepareCollections(fake);
   await prepareCollections(fake, true);
   assert.equal(inventory.length, 6);
-  assert.equal([...keys.values()].flat().length, 29);
+  assert.equal([...keys.values()].flat().length, 31);
   inventory[0].options.validationAction = "warn";
   await assert.rejects(prepareCollections(fake), /validation/);
 });

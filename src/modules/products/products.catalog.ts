@@ -15,7 +15,7 @@ export function listingPipeline(audience: Audience, match: Document, sort: Catal
     { $sort: isPublic ? catalogSorts[sort] : { createdAt: -1, _id: -1 } },
     { $lookup: {
       from: "users", localField: "sellerId", foreignField: "_id", as: "seller",
-      pipeline: [{ $project: { name: 1, "store.name": 1, image: 1, status: 1, role: 1 } }],
+      pipeline: [{ $project: { name: 1, "store.name": 1, image: 1, status: 1, role: 1, createdAt: 1 } }],
     } },
     { $unwind: { path: "$seller", preserveNullAndEmptyArrays: !isPublic } },
     { $lookup: {

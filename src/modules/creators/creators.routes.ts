@@ -3,8 +3,13 @@ import { ObjectId } from "mongodb";
 import { getDatabase } from "../../database/client.js";
 import { ApiError } from "../../shared/errors/ApiError.js";
 import { catalog } from "../products/products.catalog.js";
+import { directory } from "./directory.js";
 
 export const creatorRoutes = Router();
+
+creatorRoutes.get("/", async (request, response) => {
+  response.json(await directory(request.query));
+});
 
 creatorRoutes.get("/:id", async (request, response) => {
   const { id } = request.params;

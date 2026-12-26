@@ -622,9 +622,10 @@ await runCommand(async ({ db, collections }) => {
     const newReview = await request(reviewPath, "POST", buyer, feedback, 201);
     reviewId = new ObjectId(newReview.data.id);
     console.log("Verified purchase-only reviews, concurrent duplicates, moderation, ownership, deletion and rating averages.");
-    await request("/home?creatorPage=0", "GET", null, undefined, 400);
-    const expanded = await request("/home?creatorPage=1", "GET");
-    assert.ok(expanded.data.creators.some(row => row.id === seller.id.toHexString()));
+    await request("/creators?page=0", "GET", null, undefined, 400);
+    const expanded = await request("/creators?sort=products", "GET");
+    assert.equal(expanded.meta.pageSize, 20);
+    assert.ok(expanded.data.some(row => row.id === seller.id.toHexString()));
     await products.updateOne(filter, { $set: { totalSales: 1 } });
     assert.equal(await search("sort=best"), 1);
     await request(path, "PATCH", seller, multipart({ revision: 4, name: "Icons" }), 409);
