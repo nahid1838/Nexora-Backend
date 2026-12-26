@@ -28,7 +28,8 @@ test("ImgBB only returns a validated public URL and hides provider errors", asyn
   const bytes = new Uint8Array([1]);
   const saved = await uploadImage(bytes, "fixture", async (endpoint, options) => {
     assert.equal(endpoint.origin, "https://api.imgbb.com");
-    assert.equal(endpoint.searchParams.get("key"), "fixture");
+    assert.equal(endpoint.search, "");
+    assert.equal(options.body.get("key"), "fixture");
     assert.equal(options.body.get("image").type, "image/webp");
     return Response.json(output);
   });
@@ -36,11 +37,21 @@ test("ImgBB only returns a validated public URL and hides provider errors", asyn
   await assert.rejects(uploadImage(bytes, ""), { status: 503 });
   for (const fake of [
     () => Response.json({ success: true, data: { url: "https://example.org/image.png" } }),
-    () => Response.json(output, { status: 429 }),
     () => { throw new Error("fixture"); },
   ]) {
     await assert.rejects(uploadImage(bytes, "fixture", fake),
       error => error.status === 502 && !error.message.includes("fixture"));
+  }
+});
+
+test("ImgBB distinguishes slow, busy and rejected uploads without leaking credentials", async () => {
+  const bytes = new Uint8Array([1]);
+  const send = fake => uploadImage(bytes, "private-fixture", fake);
+  await assert.rejects(send(() => { throw new DOMException("private-fixture", "TimeoutError"); }),
+    { status: 504, code: "IMAGE_UPLOAD_TIMEOUT" });
+  for (const [status, code] of [[429, "IMAGE_PROVIDER_BUSY"], [400, "IMAGE_PROVIDER_REJECTED"]]) {
+    await assert.rejects(send(() => Response.json({ error: "private-fixture" }, { status })),
+      error => error.code === code && !error.message.includes("private-fixture"));
   }
 });
 
